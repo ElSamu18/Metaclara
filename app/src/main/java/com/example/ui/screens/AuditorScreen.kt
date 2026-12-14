@@ -170,7 +170,7 @@ fun AuditorScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text("Ejecutando auditoría Python + IA...", fontWeight = FontWeight.Bold)
+                                Text("Analizando últimos 30 días...", fontWeight = FontWeight.Bold)
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.AutoAwesome,
@@ -178,7 +178,7 @@ fun AuditorScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Analizar últimos 30 días con IA", fontWeight = FontWeight.Bold)
+                                Text("Analizar últimos 30 días", fontWeight = FontWeight.Bold)
                             }
                         }
                     }

@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.ai.GeminiFinanceService
+import com.example.ai.LocalFinanceEngine
 import com.example.data.model.Challenge
 import com.example.data.model.ChallengeKind
 import com.example.data.model.ChallengeStatus
@@ -20,7 +20,6 @@ import com.example.data.model.TxSource
 import com.example.data.model.UserSettings
 import com.example.data.model.WeeklyAuditReport
 import com.example.data.repository.FinanceDataSource
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -97,11 +96,10 @@ data class MetaClaraDashboardState(
 
 class MetaClaraViewModel(
     private val repository: FinanceDataSource,
-    private val geminiService: GeminiFinanceService,
+    private val financeEngine: LocalFinanceEngine,
     private val currentUserId: String
 ) : ViewModel() {
 
-    val isDemoMode: Boolean get() = repository.isDemoMode
     val ownerDisplayName: String get() = repository.ownerDisplayName
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -139,13 +137,9 @@ class MetaClaraViewModel(
     }
         .map<MetaClaraDashboardState, StreamUiState<MetaClaraDashboardState>> { StreamUiState.Success(it) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing MetaClara data", rootError)
-            emit(StreamUiState.Error(rootError.localizedMessage ?: "No se pudieron cargar tus datos."))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing MetaClara data", error)
+            emit(StreamUiState.Error(error.localizedMessage ?: "No se pudieron cargar tus datos."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -227,19 +221,16 @@ class MetaClaraViewModel(
         }
     }
 
-    // --- Multimodal AI Capture ---
+    // --- Local Multimodal Capture ---
 
     fun analyzeNaturalText(text: String) {
         if (text.isBlank()) return
         val settings = currentSnapshot().settings
         viewModelScope.launch {
-            _captureAiState.value = CaptureAiState.Loading("Analizando texto con IA...")
+            _captureAiState.value = CaptureAiState.Loading("Analizando texto...")
             try {
-                val items = geminiService.parseNaturalText(text, settings, todayIso())
+                val items = financeEngine.parseNaturalText(text, settings, todayIso())
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.TEXT_AI)
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Text parsing timed out", e)
-                _captureAiState.value = CaptureAiState.Error("La IA tardó demasiado. Intenta de nuevo.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -251,16 +242,14 @@ class MetaClaraViewModel(
         }
     }
 
-    fun analyzeVoiceAudio(audioBytes: ByteArray, mimeType: String = "audio/mp4") {
+    fun analyzeVoiceText(spokenText: String) {
+        if (spokenText.isBlank()) return
         val settings = currentSnapshot().settings
         viewModelScope.launch {
-            _captureAiState.value = CaptureAiState.Loading("Transcribiendo y extrayendo nota de voz...")
+            _captureAiState.value = CaptureAiState.Loading("Extrayendo nota de voz...")
             try {
-                val items = geminiService.parseVoiceAudio(audioBytes, mimeType, settings, todayIso())
+                val items = financeEngine.parseNaturalText(spokenText, settings, todayIso())
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.VOICE_AI)
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Voice parsing timed out", e)
-                _captureAiState.value = CaptureAiState.Error("El análisis de audio excedió el tiempo límite.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -275,9 +264,9 @@ class MetaClaraViewModel(
     fun analyzeReceiptImage(bitmap: Bitmap) {
         val settings = currentSnapshot().settings
         viewModelScope.launch {
-            _captureAiState.value = CaptureAiState.Loading("Escaneando comprobante con Vision OCR...")
+            _captureAiState.value = CaptureAiState.Loading("Escaneando comprobante en el dispositivo...")
             try {
-                val items = geminiService.parseReceiptOrTransferImage(bitmap, settings, todayIso())
+                val items = financeEngine.parseReceiptOrTransferImage(bitmap, settings, todayIso())
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.OCR_AI)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "OCR timed out", e)
@@ -541,7 +530,7 @@ class MetaClaraViewModel(
         viewModelScope.launch {
             _impulseAiState.value = ImpulseAiState.Loading
             try {
-                val extracted = geminiService.extractPriceTagFromImage(bitmap, defaultCurrency)
+                val extracted = financeEngine.extractPriceTagFromImage(bitmap, defaultCurrency)
                 _extractedTagState.value = extracted
                 _impulseAiState.value = ImpulseAiState.Idle
             } catch (e: CancellationException) {
@@ -566,7 +555,7 @@ class MetaClaraViewModel(
         viewModelScope.launch {
             _impulseAiState.value = ImpulseAiState.Loading
             try {
-                val result = geminiService.simulateImpulsePurchase(
+                val result = financeEngine.simulateImpulsePurchase(
                     productName = productName,
                     priceInput = priceInput,
                     currencyInput = currencyInput,
@@ -577,9 +566,6 @@ class MetaClaraViewModel(
                     settings = snap.settings
                 )
                 _impulseAiState.value = ImpulseAiState.Success(result, needLevel)
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Impulse simulation timed out", e)
-                _impulseAiState.value = ImpulseAiState.Error("El cálculo tardó demasiado. Intenta nuevamente.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -653,11 +639,8 @@ class MetaClaraViewModel(
         viewModelScope.launch {
             _auditAiState.value = AuditAiState.Loading
             try {
-                val report = geminiService.runWeeklyAudit(snap.transactions, snap.settings)
+                val report = financeEngine.runWeeklyAudit(snap.transactions, snap.settings)
                 _auditAiState.value = AuditAiState.Success(report)
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Audit timed out", e)
-                _auditAiState.value = AuditAiState.Error("La auditoría IA tardó demasiado. Intenta de nuevo.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -328,7 +328,7 @@ fun ImpulseSimulatorSheet(
                                 ) {
                                     Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(if (showPythonCode) "Ocultar cálculo Python" else "Ver cálculo exacto (Python)")
+                                    Text(if (showPythonCode) "Ocultar detalle del cálculo" else "Ver detalle del cálculo")
                                 }
                                 if (showPythonCode) {
                                     Text(

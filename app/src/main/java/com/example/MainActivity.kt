@@ -36,18 +36,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.ai.GeminiFinanceService
-import com.example.auth.authStateFlow
-import com.example.auth.signOutFromFirebase
-import com.example.data.repository.DemoFinanceRepository
-import com.example.data.repository.FirestoreFinanceRepository
-import com.example.security.configureAppCheck
+import com.example.ai.LocalFinanceEngine
+import com.example.data.local.LocalProfileStore
+import com.example.data.local.MetaClaraDatabase
+import com.example.data.model.LocalProfile
+import com.example.data.repository.RoomFinanceRepository
 import com.example.ui.components.MainTab
 import com.example.ui.components.MetaClaraBottomBar
 import com.example.ui.components.MetaClaraHeader
@@ -59,26 +57,18 @@ import com.example.ui.screens.AuditorScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.GoalsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InteractiveTutorialScreen
 import com.example.ui.screens.PocketsScreen
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.MetaClaraTheme
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.ui.viewmodel.MetaClaraViewModel
 import com.example.ui.viewmodel.StreamUiState
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Mandatory: Configure App Check with launch intent before any UI or Firebase operations
-        configureAppCheck(this, intent)
-
         enableEdgeToEdge()
         setContent {
             MetaClaraRoot()
@@ -87,27 +77,75 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MetaClaraRoot(auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()) {
-    val authFlow = remember(auth) { auth?.authStateFlow() ?: flowOf(null) }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth?.currentUser)
-    var isDemoMode by rememberSaveable { mutableStateOf(false) }
+fun MetaClaraRoot() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val profileStore = remember(context) { LocalProfileStore(context.applicationContext) }
+    val profileState by profileStore.profileFlow.collectAsStateWithLifecycle(initialValue = null)
 
-    val user = currentUser
-    if (user == null && !isDemoMode) {
+    val profile = profileState
+    if (profile == null) {
+        MetaClaraTheme(darkTheme = true) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = EmeraldPrimary)
+                }
+            }
+        }
+        return
+    }
+
+    if (!profile.hasCompletedTutorial) {
+        MetaClaraTheme(darkTheme = true) {
+            InteractiveTutorialScreen(
+                onFinishTutorial = {
+                    scope.launch {
+                        profileStore.markTutorialCompleted()
+                    }
+                }
+            )
+        }
+    } else if (!profile.isRegistered || !profile.isSignedIn) {
         MetaClaraTheme(darkTheme = true) {
             AuthScreen(
-                onAuthSuccess = { isDemoMode = false },
-                onEnterDemoMode = { isDemoMode = true }
+                existingProfile = profile,
+                onResumeExisting = {
+                    scope.launch {
+                        profileStore.resumeExistingProfile()
+                    }
+                },
+                onRegisterLocal = { name, email, primaryCurr, rate, dailyLimit, goalTitle, goalTarget ->
+                    scope.launch {
+                        if (profile.isRegistered) {
+                            MetaClaraDatabase.getInstance(context).metaClaraDao()
+                                .clearAllUserData(profile.profileId)
+                        }
+                        profileStore.registerLocalProfile(
+                            displayName = name,
+                            email = email,
+                            primaryCurrency = primaryCurr,
+                            exchangeRate = rate,
+                            dailyLimit = dailyLimit,
+                            goalTitle = goalTitle,
+                            goalTarget = goalTarget
+                        )
+                    }
+                }
             )
         }
     } else {
-        val sessionKey = user?.uid ?: "demo_user"
-        val demoActive = user == null && isDemoMode
-        key(sessionKey) {
+        key(profile.profileId) {
             MetaClaraAppShell(
-                sessionKey = sessionKey,
-                isDemoMode = demoActive,
-                onExitDemo = { isDemoMode = false }
+                sessionKey = profile.profileId,
+                localProfile = profile,
+                onSignOut = {
+                    scope.launch {
+                        profileStore.signOutLocally()
+                    }
+                }
             )
         }
     }
@@ -116,12 +154,10 @@ fun MetaClaraRoot(auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull(
 @Composable
 fun MetaClaraAppShell(
     sessionKey: String,
-    isDemoMode: Boolean,
-    onExitDemo: () -> Unit
+    localProfile: LocalProfile,
+    onSignOut: () -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: MetaClaraViewModel = viewModel(
         key = sessionKey,
@@ -130,16 +166,11 @@ fun MetaClaraAppShell(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val repo = if (isDemoMode) {
-                    DemoFinanceRepository()
-                } else {
-                    val databaseId = app.getString(R.string.firestore_database_id)
-                    val db = FirebaseFirestore.getInstance(databaseId)
-                    FirestoreFinanceRepository(db)
-                }
+                val dao = MetaClaraDatabase.getInstance(app).metaClaraDao()
+                val repo = RoomFinanceRepository(dao, localProfile)
                 MetaClaraViewModel(
                     repository = repo,
-                    geminiService = GeminiFinanceService(),
+                    financeEngine = LocalFinanceEngine(),
                     currentUserId = sessionKey
                 )
             }
@@ -231,7 +262,7 @@ fun MetaClaraAppShell(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        text = "No pudimos conectar con tus datos",
+                                        text = "No pudimos cargar tus datos locales",
                                         style = MaterialTheme.typography.titleLarge
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
@@ -241,12 +272,7 @@ fun MetaClaraAppShell(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Spacer(modifier = Modifier.height(16.dp))
-                                    Button(
-                                        onClick = {
-                                            if (isDemoMode) onExitDemo()
-                                            else signOutFromFirebase(credentialManager, scope)
-                                        }
-                                    ) {
+                                    Button(onClick = onSignOut) {
                                         Text("Volver al inicio")
                                     }
                                 }
@@ -259,17 +285,10 @@ fun MetaClaraAppShell(
                         Column(modifier = Modifier.fillMaxSize()) {
                             MetaClaraHeader(
                                 displayName = viewModel.ownerDisplayName,
-                                isDemoMode = viewModel.isDemoMode,
                                 settings = data.settings,
                                 onEditExchangeRate = { showExchangeRateSheet = true },
                                 onToggleTheme = { viewModel.toggleTheme() },
-                                onSignOutOrSwitchAccount = {
-                                    if (isDemoMode) {
-                                        onExitDemo()
-                                    } else {
-                                        signOutFromFirebase(credentialManager, scope)
-                                    }
-                                }
+                                onSignOutOrSwitchAccount = onSignOut
                             )
 
                             when (currentTab) {
@@ -336,7 +355,7 @@ fun MetaClaraAppShell(
                                 pockets = data.pockets,
                                 captureState = captureAiState,
                                 onAnalyzeText = { viewModel.analyzeNaturalText(it) },
-                                onAnalyzeVoice = { viewModel.analyzeVoiceAudio(it) },
+                                onAnalyzeVoiceText = { viewModel.analyzeVoiceText(it) },
                                 onAnalyzeImage = { viewModel.analyzeReceiptImage(it) },
                                 onConfirmAiItems = { items, source ->
                                     viewModel.saveConfirmedCaptureItems(items, source) {

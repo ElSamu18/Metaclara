@@ -1,21 +1,18 @@
 package com.example.ui.modals
 
-import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.pm.PackageManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -42,7 +39,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,14 +64,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.data.model.ParsedCaptureItem
 import com.example.data.model.Pocket
@@ -83,7 +77,6 @@ import com.example.data.model.PocketKind
 import com.example.data.model.TxKind
 import com.example.data.model.TxSource
 import com.example.data.model.UserSettings
-import com.example.media.AudioRecorderHelper
 import com.example.ui.components.formatCurrency
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
@@ -93,8 +86,8 @@ import com.example.ui.viewmodel.CaptureAiState
 import java.io.File
 
 private enum class CaptureTab(val label: String) {
-    TEXT("Texto IA"),
-    VOICE("Voz IA"),
+    TEXT("Texto"),
+    VOICE("Voz"),
     OCR("Escáner"),
     MANUAL("Manual")
 }
@@ -106,7 +99,7 @@ fun CaptureSheet(
     pockets: List<Pocket>,
     captureState: CaptureAiState,
     onAnalyzeText: (String) -> Unit,
-    onAnalyzeVoice: (ByteArray) -> Unit,
+    onAnalyzeVoiceText: (String) -> Unit,
     onAnalyzeImage: (Bitmap) -> Unit,
     onConfirmAiItems: (List<Pair<ParsedCaptureItem, Pocket>>, TxSource) -> Unit,
     onSaveManual: (String, Double, String, String, Pocket, Boolean, TxKind) -> Unit,
@@ -178,11 +171,10 @@ fun CaptureSheet(
                     )
 
                     CaptureTab.VOICE -> VoiceCaptureSection(
-                        context = context,
                         isLoading = captureState is CaptureAiState.Loading,
                         loadingLabel = (captureState as? CaptureAiState.Loading)?.label,
                         errorMessage = (captureState as? CaptureAiState.Error)?.message,
-                        onAnalyzeVoice = onAnalyzeVoice
+                        onAnalyzeVoiceText = onAnalyzeVoiceText
                     )
 
                     CaptureTab.OCR -> OcrCaptureSection(
@@ -265,7 +257,7 @@ private fun TextCaptureSection(
             } else {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Desglosar con IA", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Desglosar gastos", color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -273,44 +265,30 @@ private fun TextCaptureSection(
 
 @Composable
 private fun VoiceCaptureSection(
-    context: Context,
     isLoading: Boolean,
     loadingLabel: String?,
     errorMessage: String?,
-    onAnalyzeVoice: (ByteArray) -> Unit
+    onAnalyzeVoiceText: (String) -> Unit
 ) {
     val ext = LocalExtendedColors.current
-    val recorder = remember(context) { AudioRecorderHelper(context) }
-    var isRecording by remember { mutableStateOf(false) }
     var micError by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(Unit) {
-        onDispose { recorder.stopAndDiscard() }
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            micError = null
-            val started = recorder.startRecording()
-            if (started) {
-                isRecording = true
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                micError = null
+                onAnalyzeVoiceText(spoken)
             } else {
-                micError = "No pudimos acceder al micrófono en este dispositivo."
+                micError = "No detectamos voz clara. Intenta hablar más cerca o usa la pestaña Texto."
             }
-        } else {
-            micError = "Permiso de micrófono denegado. Puedes otorgarlo en Ajustes o usar Texto IA."
         }
     }
-
-    val pulseTransition = rememberInfiniteTransition(label = "mic_pulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isRecording) 1.15f else 1f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-        label = "scale"
-    )
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -318,7 +296,7 @@ private fun VoiceCaptureSection(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = if (isRecording) "Escuchando... Toca para detener y extraer" else "Toca el micrófono y di tu gasto (ej. \"Pagué 12 dólares de Uber\")",
+            text = "Toca el micrófono y dicta tu gasto (ej. \"Pagué 12 dólares de transporte\")",
             style = MaterialTheme.typography.bodyMedium,
             color = ext.textSecondary
         )
@@ -326,34 +304,28 @@ private fun VoiceCaptureSection(
         Box(
             modifier = Modifier
                 .size(92.dp)
-                .scale(pulseScale)
                 .clip(CircleShape)
-                .background(if (isRecording) CoralDanger else EmeraldPrimary),
+                .background(EmeraldPrimary),
             contentAlignment = Alignment.Center
         ) {
             Button(
                 onClick = {
-                    if (isRecording) {
-                        isRecording = false
-                        val bytes = recorder.stopAndReadBytes()
-                        if (bytes != null && bytes.isNotEmpty()) {
-                            onAnalyzeVoice(bytes)
-                        } else {
-                            micError = "No se grabó audio. Intenta hablar más cerca o usa Texto IA."
-                        }
-                    } else {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            micError = null
-                            val started = recorder.startRecording()
-                            if (started) isRecording = true
-                            else micError = "No pudimos iniciar el micrófono."
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-VE")
+                        putExtra(
+                            RecognizerIntent.EXTRA_PROMPT,
+                            "Di tu gasto o ingreso (ej. Gasté 8.50 en almuerzo)"
+                        )
+                    }
+                    try {
+                        micError = null
+                        speechLauncher.launch(intent)
+                    } catch (_: ActivityNotFoundException) {
+                        micError = "Tu dispositivo no tiene dictado por voz habilitado. Usa la pestaña Texto."
                     }
                 },
                 enabled = !isLoading,
@@ -367,11 +339,15 @@ private fun VoiceCaptureSection(
                     .testTag("capture_voice_record_button")
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
                 } else {
                     Icon(
-                        imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = if (isRecording) "Detener grabación" else "Grabar nota de voz",
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Dictar gasto por voz",
                         tint = Color.White,
                         modifier = Modifier.size(36.dp)
                     )

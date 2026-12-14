@@ -9,7 +9,6 @@ import com.example.data.model.UserSettings
 import kotlinx.coroutines.flow.Flow
 
 interface FinanceDataSource {
-    val isDemoMode: Boolean
     val ownerDisplayName: String
 
     fun observeSettings(userId: String): Flow<UserSettings>

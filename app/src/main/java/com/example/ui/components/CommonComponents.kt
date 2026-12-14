@@ -60,7 +60,6 @@ fun formatCurrency(amount: Double, currencyCode: String): String {
 @Composable
 fun MetaClaraHeader(
     displayName: String,
-    isDemoMode: Boolean,
     settings: UserSettings,
     onEditExchangeRate: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -104,21 +103,6 @@ fun MetaClaraHeader(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                if (isDemoMode) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        color = ext.amberSoft,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = "DEMO",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AmberAlert,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -171,7 +155,7 @@ fun MetaClaraHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Logout,
-                        contentDescription = if (isDemoMode) "Salir del modo demo" else "Cerrar sesión",
+                        contentDescription = "Cerrar sesión",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

@@ -1,0 +1,577 @@
+package com.example.ai
+
+import android.graphics.Bitmap
+import com.example.data.model.CategoryBreakdownItem
+import com.example.data.model.Goal
+import com.example.data.model.ImpulseAnalysisResult
+import com.example.data.model.MoneyLeak
+import com.example.data.model.NeedLevel
+import com.example.data.model.ParsedCaptureItem
+import com.example.data.model.PocketKind
+import com.example.data.model.TransactionItem
+import com.example.data.model.TxKind
+import com.example.data.model.UserSettings
+import com.example.data.model.WeeklyAuditReport
+import com.google.android.gms.tasks.Task
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.text.Normalizer
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.ceil
+import kotlin.math.pow
+import kotlin.math.round
+
+class LocalFinanceEngine {
+
+    private val recognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
+
+    fun parseNaturalText(
+        textInput: String,
+        settings: UserSettings,
+        todayIso: String
+    ): List<ParsedCaptureItem> {
+        val clauses = splitClauses(textInput)
+        val parsed = clauses.mapNotNull { clause ->
+            parseSingleClause(clause, settings, todayIso)
+        }
+        if (parsed.isNotEmpty()) return parsed
+
+        // Fallback if user entered a short phrase without clear connectors
+        val fallbackAmount = extractFirstNumber(textInput)
+        if (fallbackAmount != null && fallbackAmount > 0.0) {
+            val currency = detectCurrency(textInput, settings)
+            val converted = convertToPrimary(fallbackAmount, currency, settings)
+            val kind = detectTxKind(textInput)
+            val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(textInput)
+            val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(textInput, category, converted)
+            val pocket = suggestPocket(kind, textInput, category)
+            return listOf(
+                ParsedCaptureItem(
+                    title = cleanTitle(textInput, category),
+                    amount = round2(fallbackAmount),
+                    currency = currency,
+                    convertedAmountPrimary = converted,
+                    category = category,
+                    pocketKindSuggestion = pocket,
+                    isAntExpense = isAnt,
+                    merchantRef = null,
+                    dateIso = todayIso,
+                    kind = kind
+                )
+            )
+        }
+
+        throw IllegalArgumentException(
+            "No encontramos un monto válido. Ejemplo: \"Gasté 8.50 en almuerzo y 2 en café\"."
+        )
+    }
+
+    suspend fun parseReceiptOrTransferImage(
+        bitmap: Bitmap,
+        settings: UserSettings,
+        todayIso: String
+    ): List<ParsedCaptureItem> {
+        val text = recognizeText(bitmap)
+        val rawText = text.text.trim()
+        if (rawText.isBlank()) {
+            throw IllegalStateException("No se detectó texto legible en la imagen. Intenta con más luz o usa Texto.")
+        }
+
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val currency = detectCurrency(rawText, settings)
+        val amount = extractReceiptAmount(lines)
+            ?: throw IllegalStateException("Leímos el texto pero no encontramos el monto total. Usa Texto o Manual.")
+        val dateIso = extractDateIso(rawText) ?: todayIso
+        val ref = extractReference(lines)
+        val merchant = extractMerchantTitle(lines)
+        val kind = if (rawText.lowercase().contains("recibido") || rawText.lowercase().contains("abono")) {
+            TxKind.INCOME
+        } else {
+            TxKind.EXPENSE
+        }
+        val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(rawText)
+        val converted = convertToPrimary(amount, currency, settings)
+        val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(rawText, category, converted)
+        val pocket = suggestPocket(kind, rawText, category)
+
+        return listOf(
+            ParsedCaptureItem(
+                title = merchant,
+                amount = round2(amount),
+                currency = currency,
+                convertedAmountPrimary = converted,
+                category = category,
+                pocketKindSuggestion = pocket,
+                isAntExpense = isAnt,
+                merchantRef = ref,
+                dateIso = dateIso,
+                kind = kind
+            )
+        )
+    }
+
+    suspend fun extractPriceTagFromImage(
+        bitmap: Bitmap,
+        defaultCurrency: String
+    ): Triple<String, Double, String> {
+        val text = recognizeText(bitmap)
+        val rawText = text.text.trim()
+        if (rawText.isBlank()) {
+            throw IllegalStateException("No pudimos leer la etiqueta. Escribe el nombre y precio manualmente.")
+        }
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val lower = rawText.lowercase()
+        val currency = when {
+            lower.contains("bs") || lower.contains("ves") || lower.contains("bolívar") -> "VES"
+            lower.contains("usdt") -> "USDT"
+            lower.contains("$") || lower.contains("usd") -> "USD"
+            else -> defaultCurrency
+        }
+        val price = extractReceiptAmount(lines)
+            ?: throw IllegalStateException("No encontramos un precio claro en la foto.")
+        val productName = lines.firstOrNull { line ->
+            line.any { it.isLetter() } &&
+                !line.lowercase().contains("total") &&
+                !line.lowercase().contains("precio") &&
+                !line.lowercase().contains("iva")
+        }?.take(48) ?: "Artículo"
+
+        return Triple(productName, round2(price), currency)
+    }
+
+    fun simulateImpulsePurchase(
+        productName: String,
+        priceInput: Double,
+        currencyInput: String,
+        needLevel: NeedLevel,
+        primaryGoal: Goal?,
+        freePocketBalancePrimary: Double,
+        weeklyFreeBudgetPrimary: Double,
+        settings: UserSettings
+    ): ImpulseAnalysisResult {
+        val rate = settings.exchangeRate.coerceAtLeast(0.01)
+        val pricePrimary = if (currencyInput.equals(settings.secondaryCurrency, ignoreCase = true)) {
+            round2(priceInput / rate)
+        } else {
+            round2(priceInput)
+        }
+
+        val goalRemaining = primaryGoal?.let { (it.targetPrimary - it.savedPrimary).coerceAtLeast(0.0) } ?: 500.0
+        val dailySavingPace = (settings.dailyLimitPrimary * 0.25).coerceAtLeast(5.0)
+        val delayDays = if (goalRemaining <= 0.0) 0L else ceil(pricePrimary / dailySavingPace).toLong().coerceAtLeast(1L)
+
+        val safeWeeklyBudget = weeklyFreeBudgetPrimary.coerceAtLeast(1.0)
+        val weeklyBudgetPercent = round2((pricePrimary / safeWeeklyBudget) * 100.0)
+
+        // 24 months projected value with 6% annual equivalent savings rate
+        val futureValuePrimary = round2(pricePrimary * 1.06.pow(2.0))
+
+        val pctOfFreePocket = if (freePocketBalancePrimary > 0.0) {
+            round2((pricePrimary / freePocketBalancePrimary) * 100.0)
+        } else 100.0
+
+        val goalLabel = primaryGoal?.title ?: "tu meta principal"
+        val verdict = when (needLevel) {
+            NeedLevel.LOW -> "Este capricho consume el $weeklyBudgetPercent% de tu presupuesto libre semanal ($pctOfFreePocket% de tu Fondo Libre) y retrasa $delayDays días \"$goalLabel\". Enfriarlo 48h suele evitar la compra impulsiva."
+            NeedLevel.MEDIUM -> "Aunque puede ser útil, representa el $weeklyBudgetPercent% de tu semana libre y aplaza $delayDays días \"$goalLabel\". Si esperas 48h confirmarás si realmente lo necesitas."
+            NeedLevel.HIGH -> "Es un gasto necesario, pero impacta $delayDays días en \"$goalLabel\". Revisa si puedes cubrirlo con tu Fondo Libre sin tocar tu Ahorro Intocable."
+        }
+
+        val formulaBreakdown = buildString {
+            appendLine("• Conversión: ${round2(priceInput)} $currencyInput = $pricePrimary ${settings.primaryCurrency} (tasa $rate)")
+            appendLine("• Ritmo de ahorro estimado: $dailySavingPace ${settings.primaryCurrency}/día")
+            appendLine("• Retraso a meta: ceil($pricePrimary / $dailySavingPace) = $delayDays días")
+            appendLine("• Impacto semanal: ($pricePrimary / $safeWeeklyBudget) × 100 = $weeklyBudgetPercent%")
+            append("• Valor ahorrado a 2 años (6% anual): $pricePrimary × 1.06² = $futureValuePrimary ${settings.primaryCurrency}")
+        }
+
+        return ImpulseAnalysisResult(
+            productName = productName,
+            pricePrimary = pricePrimary,
+            delayDays = delayDays,
+            weeklyBudgetPercent = weeklyBudgetPercent,
+            futureValuePrimary = futureValuePrimary,
+            verdict = verdict,
+            pythonCodeUsed = formulaBreakdown
+        )
+    }
+
+    fun runWeeklyAudit(
+        transactions: List<TransactionItem>,
+        settings: UserSettings
+    ): WeeklyAuditReport {
+        val expenses = transactions.filter { it.kindEnum == TxKind.EXPENSE }
+        if (expenses.isEmpty()) {
+            return WeeklyAuditReport(
+                headline = "Aún no tienes gastos registrados para analizar.",
+                total30DaysPrimary = 0.0,
+                antExpenseTotalPrimary = 0.0,
+                antExpensePercent = 0.0,
+                leaks = listOf(
+                    MoneyLeak(
+                        title = "Registra tus primeros movimientos",
+                        detail = "Usa el botón + para anotar tus gastos diarios en USD o Bolívares.",
+                        impactPrimary = 0.0
+                    )
+                ),
+                categories = emptyList(),
+                microChallengeTitle = "Reto de inicio: 3 días sin gastos hormiga",
+                microChallengeDescription = "Anota cada café, snack o traslado durante 3 días para detectar tus primeros patrones.",
+                estimatedWeeklySavingsPrimary = round2(settings.dailyLimitPrimary * 0.2)
+            )
+        }
+
+        val total = round2(expenses.sumOf { it.amountPrimary })
+        val antExpenses = expenses.filter { it.antExpense }
+        val antTotal = round2(antExpenses.sumOf { it.amountPrimary })
+        val antPercent = if (total > 0.0) round2((antTotal / total) * 100.0) else 0.0
+
+        val byCategory = expenses.groupBy { it.category }.map { (cat, list) ->
+            val catSum = round2(list.sumOf { it.amountPrimary })
+            val pct = if (total > 0.0) round2((catSum / total) * 100.0) else 0.0
+            CategoryBreakdownItem(
+                category = cat,
+                totalPrimary = catSum,
+                percentage = pct,
+                antCount = list.count { it.antExpense }
+            )
+        }.sortedByDescending { it.totalPrimary }
+
+        val topCat = byCategory.first()
+        val topAntCat = antExpenses.groupBy { it.category }
+            .maxByOrNull { (_, list) -> list.sumOf { it.amountPrimary } }
+
+        val nightExpenses = expenses.filter { it.hourOfDay >= 19 || it.hourOfDay <= 4 }
+        val nightSum = round2(nightExpenses.sumOf { it.amountPrimary })
+
+        val leaks = buildList {
+            if (topAntCat != null) {
+                val sum = round2(topAntCat.value.sumOf { it.amountPrimary })
+                add(
+                    MoneyLeak(
+                        title = "Fuga hormiga en ${topAntCat.key}",
+                        detail = "${topAntCat.value.size} compras pequeñas suman $sum ${settings.primaryCurrency}.",
+                        impactPrimary = sum
+                    )
+                )
+            }
+            if (nightSum > 0.0) {
+                add(
+                    MoneyLeak(
+                        title = "Compras nocturnas (después de las 7 PM)",
+                        detail = "${nightExpenses.size} movimientos nocturnos equivalen a $nightSum ${settings.primaryCurrency}.",
+                        impactPrimary = nightSum
+                    )
+                )
+            }
+            add(
+                MoneyLeak(
+                    title = "Categoría dominante: ${topCat.category}",
+                    detail = "Concentra el ${topCat.percentage}% de tus gastos recientes.",
+                    impactPrimary = topCat.totalPrimary
+                )
+            )
+        }.take(3)
+
+        val weeklySavingEst = round2(
+            if (antTotal > 0.0) (antTotal / 4.0 * 0.5).coerceAtLeast(3.0)
+            else (total / 4.0 * 0.1).coerceAtLeast(5.0)
+        )
+
+        val headline = if (antPercent >= 25.0) {
+            "Tus gastos hormiga representan el $antPercent% de tus salidas."
+        } else {
+            "Tu categoría principal es ${topCat.category} (${topCat.percentage}% del total)."
+        }
+
+        val microTitle = if (topAntCat != null) {
+            "Semana sin impulsos en ${topAntCat.key}"
+        } else {
+            "Tope de ahorro en ${topCat.category}"
+        }
+        val microDesc = if (topAntCat != null) {
+            "Reduce a la mitad tus compras de ${topAntCat.key} esta semana y envía lo ahorrado directo a tu meta principal."
+        } else {
+            "Reserva un 10% extra antes de gastar en ${topCat.category} y mantén tu gasto diario debajo de ${round2(settings.dailyLimitPrimary)} ${settings.primaryCurrency}."
+        }
+
+        return WeeklyAuditReport(
+            headline = headline,
+            total30DaysPrimary = total,
+            antExpenseTotalPrimary = antTotal,
+            antExpensePercent = antPercent,
+            leaks = leaks,
+            categories = byCategory,
+            microChallengeTitle = microTitle,
+            microChallengeDescription = microDesc,
+            estimatedWeeklySavingsPrimary = weeklySavingEst
+        )
+    }
+
+    // --- On-Device OCR Helpers ---
+
+    private suspend fun recognizeText(bitmap: Bitmap): Text {
+        val scaled = scaleBitmapIfNeeded(bitmap)
+        val image = InputImage.fromBitmap(scaled, 0)
+        return withContext(Dispatchers.Default) {
+            recognizer.process(image).awaitTask()
+        }
+    }
+
+    private suspend fun <T> Task<T>.awaitTask(): T = suspendCancellableCoroutine { cont ->
+        addOnSuccessListener { result ->
+            if (cont.isActive) cont.resume(result)
+        }
+        addOnFailureListener { exc ->
+            if (cont.isActive) cont.resumeWithException(exc)
+        }
+        addOnCanceledListener {
+            cont.cancel()
+        }
+    }
+
+    private fun scaleBitmapIfNeeded(bitmap: Bitmap, maxDim: Int = 1280): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= maxDim && h <= maxDim) return bitmap
+        val ratio = maxDim.toFloat() / maxOf(w, h).toFloat()
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            (w * ratio).toInt().coerceAtLeast(1),
+            (h * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+
+    // --- Parsing Helpers ---
+
+    private fun splitClauses(input: String): List<String> {
+        val firstPass = input.split(Regex("[\n;]+"))
+        val result = mutableListOf<String>()
+        val andSplit = Regex("\\s+(?:y|e)\\s+(?=[^0-9]*\\d)", RegexOption.IGNORE_CASE)
+        val commaSplit = Regex(",\\s+(?=[^0-9]*\\d)")
+        firstPass.forEach { block ->
+            block.split(andSplit).forEach { sub ->
+                sub.split(commaSplit).forEach { piece ->
+                    val trimmed = piece.trim()
+                    if (trimmed.isNotEmpty()) result.add(trimmed)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun parseSingleClause(
+        clause: String,
+        settings: UserSettings,
+        todayIso: String
+    ): ParsedCaptureItem? {
+        val amount = extractFirstNumber(clause) ?: return null
+        if (amount <= 0.0) return null
+        val currency = detectCurrency(clause, settings)
+        val converted = convertToPrimary(amount, currency, settings)
+        val kind = detectTxKind(clause)
+        val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(clause)
+        val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(clause, category, converted)
+        val pocket = suggestPocket(kind, clause, category)
+
+        return ParsedCaptureItem(
+            title = cleanTitle(clause, category),
+            amount = round2(amount),
+            currency = currency,
+            convertedAmountPrimary = converted,
+            category = category,
+            pocketKindSuggestion = pocket,
+            isAntExpense = isAnt,
+            merchantRef = null,
+            dateIso = todayIso,
+            kind = kind
+        )
+    }
+
+    private fun extractFirstNumber(text: String): Double? {
+        val match = Regex("""\d+(?:[.,]\d{1,3})*(?:[.,]\d{1,2})?""").find(text) ?: return null
+        return parseFlexibleNumber(match.value)
+    }
+
+    private fun extractReceiptAmount(lines: List<String>): Double? {
+        val priorityKeywords = listOf("total", "monto", "importe", "pagar", "bs", "usd", "$")
+        val priorityCandidates = mutableListOf<Double>()
+        val otherCandidates = mutableListOf<Double>()
+
+        lines.forEach { line ->
+            val lower = line.lowercase()
+            // Skip phone numbers or long reference IDs (>= 8 digits without decimals)
+            val numbers = Regex("""\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?""").findAll(line)
+                .mapNotNull { m ->
+                    val raw = m.value
+                    val digitsOnly = raw.filter { it.isDigit() }
+                    if (digitsOnly.length >= 9 && !raw.contains('.') && !raw.contains(',')) null
+                    else parseFlexibleNumber(raw)
+                }
+                .filter { it in 0.01..500_000_000.0 }
+                .toList()
+
+            if (numbers.isNotEmpty()) {
+                if (priorityKeywords.any { it in lower }) {
+                    priorityCandidates.addAll(numbers)
+                } else {
+                    otherCandidates.addAll(numbers)
+                }
+            }
+        }
+        return priorityCandidates.maxOrNull() ?: otherCandidates.maxOrNull()
+    }
+
+    private fun parseFlexibleNumber(raw: String): Double? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        val normalized = when {
+            clean.contains(',') && clean.contains('.') -> {
+                if (clean.lastIndexOf(',') > clean.lastIndexOf('.')) {
+                    clean.replace(".", "").replace(',', '.')
+                } else {
+                    clean.replace(",", "")
+                }
+            }
+            clean.contains(',') -> {
+                val afterComma = clean.substringAfterLast(',')
+                if (afterComma.length <= 2) clean.replace(',', '.')
+                else clean.replace(",", "")
+            }
+            else -> clean
+        }
+        return normalized.toDoubleOrNull()
+    }
+
+    private fun detectCurrency(text: String, settings: UserSettings): String {
+        val lower = normalizeAccents(text.lowercase())
+        return when {
+            Regex("""\b(bs|ves|bolivar|bolivares|pago movil|banesco|mercantil|bdv|provincial|bancamiga)\b""")
+                .containsMatchIn(lower) || lower.contains("bs.") -> settings.secondaryCurrency
+            lower.contains("usdt") -> "USDT"
+            lower.contains("$") || lower.contains("usd") || lower.contains("dolar") || lower.contains("zelle") ->
+                settings.primaryCurrency
+            else -> settings.primaryCurrency
+        }
+    }
+
+    private fun convertToPrimary(amount: Double, currency: String, settings: UserSettings): Double {
+        if (currency.equals(settings.primaryCurrency, ignoreCase = true) ||
+            (currency.equals("USD", true) && settings.primaryCurrency.equals("USDT", true)) ||
+            (currency.equals("USDT", true) && settings.primaryCurrency.equals("USD", true))
+        ) {
+            return round2(amount)
+        }
+        val rate = settings.exchangeRate.coerceAtLeast(0.01)
+        return round2((amount / rate).coerceAtLeast(0.01))
+    }
+
+    private fun detectTxKind(text: String): TxKind {
+        val lower = normalizeAccents(text.lowercase())
+        val incomeHints = listOf("recibi", "cobre", "ingreso", "sueldo", "nomina", "quincena", "me pagaron", "gane", "deposito")
+        return if (incomeHints.any { it in lower }) TxKind.INCOME else TxKind.EXPENSE
+    }
+
+    private fun detectCategory(text: String): String {
+        val lower = normalizeAccents(text.lowercase())
+        return when {
+            listOf("cafe", "café", "espresso", "latte", "helado", "dulce", "snack", "galleta", "refresco", "chucheria", "empanada")
+                .any { it in lower } -> "Café y Snacks"
+            listOf("delivery", "pedidosya", "yummy", "domicilio")
+                .any { it in lower } -> "Delivery"
+            listOf("almuerzo", "cena", "desayuno", "comida", "restaurante", "pizza", "hamburguesa", "arepa", "mercado", "supermercado", "panaderia")
+                .any { it in lower } -> "Comida"
+            listOf("pasaje", "taxi", "ridery", "yummy rides", "metro", "gasolina", "autobus", "transporte", "estacionamiento")
+                .any { it in lower } -> "Transporte"
+            listOf("netflix", "spotify", "streaming", "disney", "youtube", "suscripcion", "prime", "icloud")
+                .any { it in lower } -> "Suscripciones"
+            listOf("alquiler", "renta", "luz", "agua", "internet", "condominio", "telefono", "cantv", "fibex", "inter")
+                .any { it in lower } -> "Vivienda y Servicios"
+            listOf("farmacia", "farmatodo", "locatel", "medico", "consulta", "medicina", "pastilla", "salud")
+                .any { it in lower } -> "Salud"
+            listOf("ropa", "zapatos", "tienda", "camisa", "regalo", "compra")
+                .any { it in lower } -> "Compras"
+            else -> "Otros"
+        }
+    }
+
+    private fun isLikelyAntExpense(text: String, category: String, amountPrimary: Double): Boolean {
+        val lower = normalizeAccents(text.lowercase())
+        if (category == "Café y Snacks" || category == "Delivery" || category == "Suscripciones") return true
+        if (listOf("antojo", "dulce", "propina", "cerveza", "snack", "cafe").any { it in lower }) return true
+        return amountPrimary <= 8.0 && category != "Vivienda y Servicios" && category != "Salud"
+    }
+
+    private fun suggestPocket(kind: TxKind, text: String, category: String): PocketKind {
+        val lower = normalizeAccents(text.lowercase())
+        if (listOf("preste", "prestamo", "por cobrar", "me debe").any { it in lower }) {
+            return PocketKind.RECEIVABLE
+        }
+        if (kind == TxKind.INCOME) return PocketKind.SAVINGS
+        return when (category) {
+            "Vivienda y Servicios", "Salud", "Suscripciones" -> PocketKind.FIXED
+            else -> PocketKind.FREE
+        }
+    }
+
+    private fun cleanTitle(clause: String, fallbackCategory: String): String {
+        var cleaned = clause
+            .replace(Regex("""\b(gast[eé]|pagu[eé]|compr[eé]|recib[ií]|cobr[eé]|en|de|por|para|un|una|el|la|los|las|usd|usdt|bs\.?|ves|d[oó]lares|bol[ií]vares)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\$\s*\d+(?:[.,]\d+)?"""), " ")
+            .replace(Regex("""\d+(?:[.,]\d+)?"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+        if (cleaned.length < 2) cleaned = fallbackCategory
+        return cleaned.take(48)
+    }
+
+    private fun extractDateIso(text: String): String? {
+        Regex("""(\d{4})-(\d{2})-(\d{2})""").find(text)?.let { m ->
+            return m.value
+        }
+        Regex("""(\d{2})/(\d{2})/(\d{4})""").find(text)?.let { m ->
+            val (dd, mm, yyyy) = m.destructured
+            return "$yyyy-$mm-$dd"
+        }
+        return null
+    }
+
+    private fun extractReference(lines: List<String>): String? {
+        lines.forEach { line ->
+            val lower = line.lowercase()
+            if ("ref" in lower || "comprobante" in lower || "operaci" in lower) {
+                return line.take(60)
+            }
+        }
+        return null
+    }
+
+    private fun extractMerchantTitle(lines: List<String>): String {
+        val candidate = lines.firstOrNull { line ->
+            val lower = line.lowercase()
+            line.any { it.isLetter() } &&
+                line.length >= 3 &&
+                !lower.contains("rif") &&
+                !lower.contains("seniat") &&
+                !lower.contains("factura") &&
+                !lower.contains("comprobante")
+        }
+        return candidate?.take(44) ?: "Comprobante escaneado"
+    }
+
+    private fun normalizeAccents(input: String): String =
+        Normalizer.normalize(input, Normalizer.Form.NFD).replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+
+    private fun round2(v: Double): Double = round(v * 100.0) / 100.0
+}
