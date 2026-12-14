@@ -64,4 +64,36 @@ class OnboardingPersistenceTest {
         assertEquals(939.00, parseFlexibleDecimal("939,00")!!, 0.0001)
         assertEquals(1250.50, parseFlexibleDecimal("1.250,50")!!, 0.0001)
     }
+
+    @Test
+    fun lastKnownRateAndTimestampPersistOffline() = runBlocking {
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val file = File(tempFolder.root, "test_rate_cache.preferences_pb")
+            val dataStore = PreferenceDataStoreFactory.create(
+                scope = testScope,
+                produceFile = { file }
+            )
+            val store = LocalProfileStore(dataStore)
+            val ts = 1_765_735_000_000L
+
+            store.saveLastKnownRate(
+                activeRate = 939.56,
+                primaryCurrency = "USD",
+                origin = com.example.data.model.RateOrigin.AUTO_BCV,
+                officialRate = 939.56,
+                parallelRate = 965.20,
+                updatedAtMillis = ts
+            )
+
+            val loaded = store.profileFlow.first()
+            assertEquals(939.56, loaded.lastKnownRate, 0.0001)
+            assertEquals(939.56, loaded.lastKnownUsdRate, 0.0001)
+            assertEquals(965.20, loaded.lastKnownUsdtRate, 0.0001)
+            assertEquals(ts, loaded.lastRateUpdatedAt)
+            assertEquals(com.example.data.model.RateOrigin.AUTO_BCV, loaded.rateOriginEnum)
+        } finally {
+            testScope.cancel()
+        }
+    }
 }

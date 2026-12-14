@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.LocalFinanceEngine
+import com.example.data.local.LocalProfileStore
 import com.example.data.model.Challenge
 import com.example.data.model.ChallengeKind
 import com.example.data.model.ChallengeStatus
@@ -15,11 +16,14 @@ import com.example.data.model.NeedLevel
 import com.example.data.model.ParsedCaptureItem
 import com.example.data.model.Pocket
 import com.example.data.model.PocketKind
+import com.example.data.model.RateOrigin
 import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.data.model.TxSource
 import com.example.data.model.UserSettings
 import com.example.data.model.WeeklyAuditReport
+import com.example.data.remote.ExchangeRateService
+import com.example.data.remote.FetchRatesResult
 import com.example.data.repository.FinanceDataSource
 import com.example.util.ExactCurrencyMath
 import kotlinx.coroutines.CancellationException
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -39,6 +44,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 private const val TAG = "MetaClaraVM"
 private const val STOP_TIMEOUT_MS = 5_000L
@@ -73,6 +79,14 @@ sealed interface AuditAiState {
     data class Error(val message: String) : AuditAiState
 }
 
+data class RateSyncUiState(
+    val isRefreshing: Boolean = false,
+    val origin: RateOrigin = RateOrigin.MANUAL,
+    val lastUpdatedAtMillis: Long = 0L,
+    val lastKnownUsdRate: Double = 0.0,
+    val lastKnownUsdtRate: Double = 0.0
+)
+
 data class MetaClaraDashboardState(
     val settings: UserSettings = UserSettings(),
     val pockets: List<Pocket> = emptyList(),
@@ -100,13 +114,6 @@ data class MetaClaraDashboardState(
             pockets.filter { it.kindEnum == PocketKind.RECEIVABLE && !it.settled }.map { it.balancePrimary }
         )
 
-    fun needsDailyRatePrompt(todayIso: String): Boolean =
-        settings.lastRateDate != todayIso
-
-    fun yesterdayReferenceRate(todayIso: String): Double =
-        rateHistory.firstOrNull { it.dateIso < todayIso && it.rate > 0.0 }?.rate
-            ?: settings.exchangeRate
-
     fun resolveRateForDate(dateIso: String): Double {
         val exact = rateHistory.firstOrNull { it.dateIso == dateIso && it.rate > 0.0 }?.rate
         if (exact != null) return ExactCurrencyMath.roundRate(exact)
@@ -121,7 +128,9 @@ data class MetaClaraDashboardState(
 class MetaClaraViewModel(
     private val repository: FinanceDataSource,
     private val financeEngine: LocalFinanceEngine,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val profileStore: LocalProfileStore? = null,
+    private val exchangeRateService: ExchangeRateService = ExchangeRateService()
 ) : ViewModel() {
 
     val ownerDisplayName: String get() = repository.ownerDisplayName
@@ -143,6 +152,9 @@ class MetaClaraViewModel(
 
     private val _extractedTagState = MutableStateFlow<Triple<String, Double, String>?>(null)
     val extractedTagState: StateFlow<Triple<String, Double, String>?> = _extractedTagState.asStateFlow()
+
+    private val _rateSyncState = MutableStateFlow(RateSyncUiState())
+    val rateSyncState: StateFlow<RateSyncUiState> = _rateSyncState.asStateFlow()
 
     private val baseStreams = combine(
         repository.observeSettings(currentUserId),
@@ -183,6 +195,23 @@ class MetaClaraViewModel(
             repository.ensureSeeded(currentUserId).onFailure { err ->
                 Log.w(TAG, "Seed check warning", err)
             }
+            val cachedProfile = runCatching { profileStore?.profileFlow?.first() }.getOrNull()
+            if (cachedProfile != null) {
+                _rateSyncState.value = RateSyncUiState(
+                    isRefreshing = false,
+                    origin = cachedProfile.rateOriginEnum,
+                    lastUpdatedAtMillis = cachedProfile.lastRateUpdatedAt,
+                    lastKnownUsdRate = cachedProfile.lastKnownUsdRate,
+                    lastKnownUsdtRate = cachedProfile.lastKnownUsdtRate
+                )
+            }
+            val currentSettings = runCatching { repository.observeSettings(currentUserId).first() }.getOrNull()
+            val currency = currentSettings?.primaryCurrency ?: cachedProfile?.preferredPrimaryCurrency ?: "USD"
+            fetchExchangeRates(
+                targetCurrency = currency,
+                showToastOnSuccess = true,
+                showOfflineFeedback = false
+            )
         }
     }
 
@@ -228,51 +257,115 @@ class MetaClaraViewModel(
         }
     }
 
-    fun saveTodayRate(newRate: Double) {
-        val current = currentSnapshot().settings
-        val today = todayIso()
-        val safeRate = ExactCurrencyMath.roundRate(newRate)
-        viewModelScope.launch {
-            repository.updateSettings(
-                userId = currentUserId,
-                primaryCurrency = current.primaryCurrency,
-                secondaryCurrency = current.secondaryCurrency,
-                exchangeRate = safeRate,
-                lastRateDate = today,
-                dailyLimitPrimary = current.dailyLimitPrimary,
-                darkTheme = current.darkTheme,
-                streakDays = current.streakDays,
-                lastStreakDate = current.lastStreakDate
-            ).onSuccess {
-                repository.recordDailyRate(currentUserId, today, safeRate)
-                _events.tryEmit("Tasa de hoy guardada: ${String.format(Locale.US, "%.2f", safeRate)} Bs.")
-            }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "No se pudo guardar la tasa de hoy")
-            }
-        }
+    fun refreshExchangeRatesManual() {
+        val currency = currentSnapshot().settings.primaryCurrency.ifBlank { "USD" }
+        fetchExchangeRates(
+            targetCurrency = currency,
+            showToastOnSuccess = true,
+            showOfflineFeedback = true
+        )
     }
 
-    fun keepYesterdayRate() {
-        val snap = currentSnapshot()
-        val current = snap.settings
-        val today = todayIso()
-        val yesterdayRate = ExactCurrencyMath.roundRate(snap.yesterdayReferenceRate(today))
+    fun switchPrimaryCurrency(newCurrency: String) {
+        val cleanCurr = newCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
+        fetchExchangeRates(
+            targetCurrency = cleanCurr,
+            showToastOnSuccess = true,
+            showOfflineFeedback = true
+        )
+    }
+
+    fun fetchExchangeRates(
+        targetCurrency: String? = null,
+        showToastOnSuccess: Boolean = true,
+        showOfflineFeedback: Boolean = false
+    ) {
+        val cleanCurr = (targetCurrency ?: currentSnapshot().settings.primaryCurrency)
+            .uppercase()
+            .let { if (it == "USDT") "USDT" else "USD" }
+
         viewModelScope.launch {
-            repository.updateSettings(
-                userId = currentUserId,
-                primaryCurrency = current.primaryCurrency,
-                secondaryCurrency = current.secondaryCurrency,
-                exchangeRate = yesterdayRate,
-                lastRateDate = today,
-                dailyLimitPrimary = current.dailyLimitPrimary,
-                darkTheme = current.darkTheme,
-                streakDays = current.streakDays,
-                lastStreakDate = current.lastStreakDate
-            ).onSuccess {
-                repository.recordDailyRate(currentUserId, today, yesterdayRate)
-                _events.tryEmit("Se mantuvo la tasa: ${String.format(Locale.US, "%.2f", yesterdayRate)} Bs.")
-            }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "No se pudo actualizar la tasa")
+            _rateSyncState.value = _rateSyncState.value.copy(isRefreshing = true)
+            val current = runCatching { repository.observeSettings(currentUserId).first() }
+                .getOrNull() ?: currentSnapshot().settings
+            val today = todayIso()
+
+            when (val result = exchangeRateService.fetchExchangeRates(cleanCurr)) {
+                is FetchRatesResult.Success -> {
+                    val safeRate = ExactCurrencyMath.roundRate(result.appliedRate)
+                    repository.updateSettings(
+                        userId = currentUserId,
+                        primaryCurrency = cleanCurr,
+                        secondaryCurrency = current.secondaryCurrency.ifBlank { "VES" },
+                        exchangeRate = safeRate,
+                        lastRateDate = today,
+                        dailyLimitPrimary = current.dailyLimitPrimary,
+                        darkTheme = current.darkTheme,
+                        streakDays = current.streakDays,
+                        lastStreakDate = current.lastStreakDate
+                    ).onSuccess {
+                        // Record today's rate for new movements; past transactions keep their frozen amounts intact
+                        repository.recordDailyRate(currentUserId, today, safeRate)
+                    }
+
+                    profileStore?.saveLastKnownRate(
+                        activeRate = safeRate,
+                        primaryCurrency = cleanCurr,
+                        origin = result.origin,
+                        officialRate = result.officialBcvRate,
+                        parallelRate = result.parallelUsdtRate,
+                        updatedAtMillis = result.fetchedAtMillis
+                    )
+
+                    val prevState = _rateSyncState.value
+                    _rateSyncState.value = RateSyncUiState(
+                        isRefreshing = false,
+                        origin = result.origin,
+                        lastUpdatedAtMillis = result.fetchedAtMillis,
+                        lastKnownUsdRate = result.officialBcvRate ?: prevState.lastKnownUsdRate,
+                        lastKnownUsdtRate = result.parallelUsdtRate ?: prevState.lastKnownUsdtRate
+                    )
+
+                    if (showToastOnSuccess) {
+                        _events.tryEmit("Tasa actualizada: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs./$cleanCurr")
+                    }
+                }
+
+                is FetchRatesResult.Offline -> {
+                    val cached = runCatching { profileStore?.profileFlow?.first() }.getOrNull()
+                    val fallbackRate = when {
+                        cleanCurr == "USDT" && (cached?.lastKnownUsdtRate ?: 0.0) > 0.0 -> cached!!.lastKnownUsdtRate
+                        cleanCurr == "USD" && (cached?.lastKnownUsdRate ?: 0.0) > 0.0 -> cached!!.lastKnownUsdRate
+                        (cached?.lastKnownRate ?: 0.0) > 0.0 -> cached!!.lastKnownRate
+                        else -> current.exchangeRate
+                    }.let { ExactCurrencyMath.roundRate(it) }
+
+                    if (current.primaryCurrency != cleanCurr || abs(current.exchangeRate - fallbackRate) > 0.001) {
+                        repository.updateSettings(
+                            userId = currentUserId,
+                            primaryCurrency = cleanCurr,
+                            secondaryCurrency = current.secondaryCurrency.ifBlank { "VES" },
+                            exchangeRate = fallbackRate,
+                            lastRateDate = current.lastRateDate.ifBlank { today },
+                            dailyLimitPrimary = current.dailyLimitPrimary,
+                            darkTheme = current.darkTheme,
+                            streakDays = current.streakDays,
+                            lastStreakDate = current.lastStreakDate
+                        )
+                    }
+
+                    _rateSyncState.value = _rateSyncState.value.copy(
+                        isRefreshing = false,
+                        origin = RateOrigin.OFFLINE,
+                        lastUpdatedAtMillis = cached?.lastRateUpdatedAt ?: _rateSyncState.value.lastUpdatedAtMillis
+                    )
+
+                    if (showOfflineFeedback) {
+                        _events.tryEmit(
+                            "Sin conexión · usando última tasa guardada (${ExactCurrencyMath.formatRateVe(fallbackRate)} Bs./$cleanCurr)"
+                        )
+                    }
+                }
             }
         }
     }
@@ -284,22 +377,50 @@ class MetaClaraViewModel(
         dailyLimitPrimary: Double
     ) {
         val current = currentSnapshot().settings
+        val cleanCurr = primaryCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
+        val cleanSec = secondaryCurrency.uppercase().ifBlank { "VES" }
+        val cleanLimit = ExactCurrencyMath.roundMoney(dailyLimitPrimary.coerceAtLeast(1.0))
         val today = todayIso()
         val safeRate = ExactCurrencyMath.roundRate(exchangeRate)
+        val currencyChangedWithoutManualRate = cleanCurr != current.primaryCurrency &&
+            abs(safeRate - ExactCurrencyMath.roundRate(current.exchangeRate)) < 0.01
+
         viewModelScope.launch {
             repository.updateSettings(
                 userId = currentUserId,
-                primaryCurrency = primaryCurrency.uppercase().ifBlank { "USD" },
-                secondaryCurrency = secondaryCurrency.uppercase().ifBlank { "VES" },
+                primaryCurrency = cleanCurr,
+                secondaryCurrency = cleanSec,
                 exchangeRate = safeRate,
                 lastRateDate = today,
-                dailyLimitPrimary = ExactCurrencyMath.roundMoney(dailyLimitPrimary.coerceAtLeast(1.0)),
+                dailyLimitPrimary = cleanLimit,
                 darkTheme = current.darkTheme,
                 streakDays = current.streakDays,
                 lastStreakDate = current.lastStreakDate
             ).onSuccess {
-                repository.recordDailyRate(currentUserId, today, safeRate)
-                _events.tryEmit("Tasa y configuración actualizadas")
+                if (currencyChangedWithoutManualRate) {
+                    fetchExchangeRates(
+                        targetCurrency = cleanCurr,
+                        showToastOnSuccess = true,
+                        showOfflineFeedback = true
+                    )
+                } else {
+                    val now = System.currentTimeMillis()
+                    repository.recordDailyRate(currentUserId, today, safeRate)
+                    profileStore?.saveLastKnownRate(
+                        activeRate = safeRate,
+                        primaryCurrency = cleanCurr,
+                        origin = RateOrigin.MANUAL,
+                        updatedAtMillis = now
+                    )
+                    _rateSyncState.value = _rateSyncState.value.copy(
+                        isRefreshing = false,
+                        origin = RateOrigin.MANUAL,
+                        lastUpdatedAtMillis = now,
+                        lastKnownUsdRate = if (cleanCurr == "USD") safeRate else _rateSyncState.value.lastKnownUsdRate,
+                        lastKnownUsdtRate = if (cleanCurr == "USDT") safeRate else _rateSyncState.value.lastKnownUsdtRate
+                    )
+                    _events.tryEmit("Tasa manual guardada: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs./$cleanCurr")
+                }
             }.onFailure { err ->
                 _events.tryEmit(err.localizedMessage ?: "Error al guardar configuración")
             }

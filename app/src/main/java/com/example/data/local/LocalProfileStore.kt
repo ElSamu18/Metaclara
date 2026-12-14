@@ -6,9 +6,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.LocalProfile
+import com.example.data.model.RateOrigin
 import com.example.util.ExactCurrencyMath
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -30,20 +32,34 @@ class LocalProfileStore internal constructor(
         val INITIAL_DAILY_LIMIT = doublePreferencesKey("initial_daily_limit")
         val INITIAL_GOAL_TITLE = stringPreferencesKey("initial_goal_title")
         val INITIAL_GOAL_TARGET = doublePreferencesKey("initial_goal_target")
+
+        // Cached automatic/manual exchange rate metadata
+        val LAST_KNOWN_RATE = doublePreferencesKey("lastKnownRate")
+        val LAST_KNOWN_USD_RATE = doublePreferencesKey("lastKnownUsdRate")
+        val LAST_KNOWN_USDT_RATE = doublePreferencesKey("lastKnownUsdtRate")
+        val LAST_RATE_UPDATED_AT = longPreferencesKey("lastRateUpdatedAt")
+        val LAST_RATE_SOURCE = stringPreferencesKey("lastRateSource")
     }
 
     val profileFlow: Flow<LocalProfile> = dataStore.data.map { prefs ->
         val completed = prefs[Keys.ONBOARDING_COMPLETADO]
             ?: (prefs[Keys.LEGACY_IS_REGISTERED] == true && !prefs[Keys.DISPLAY_NAME].isNullOrBlank())
+        val initialRate = prefs[Keys.INITIAL_EXCHANGE_RATE] ?: 48.50
+        val lastKnownRate = prefs[Keys.LAST_KNOWN_RATE] ?: initialRate
         LocalProfile(
             onboardingCompletado = completed,
             profileId = prefs[Keys.PROFILE_ID] ?: "local_user",
             displayName = prefs[Keys.DISPLAY_NAME] ?: "",
             preferredPrimaryCurrency = prefs[Keys.PRIMARY_CURRENCY] ?: "USD",
-            initialExchangeRate = prefs[Keys.INITIAL_EXCHANGE_RATE] ?: 48.50,
+            initialExchangeRate = initialRate,
             initialDailyLimit = prefs[Keys.INITIAL_DAILY_LIMIT] ?: 40.0,
             initialGoalTitle = prefs[Keys.INITIAL_GOAL_TITLE] ?: "Fondo de Emergencia",
-            initialGoalTarget = prefs[Keys.INITIAL_GOAL_TARGET] ?: 2000.0
+            initialGoalTarget = prefs[Keys.INITIAL_GOAL_TARGET] ?: 2000.0,
+            lastKnownRate = lastKnownRate,
+            lastKnownUsdRate = prefs[Keys.LAST_KNOWN_USD_RATE] ?: 0.0,
+            lastKnownUsdtRate = prefs[Keys.LAST_KNOWN_USDT_RATE] ?: 0.0,
+            lastRateUpdatedAt = prefs[Keys.LAST_RATE_UPDATED_AT] ?: 0L,
+            lastRateSource = prefs[Keys.LAST_RATE_SOURCE] ?: RateOrigin.MANUAL.name
         )
     }
 
@@ -54,7 +70,8 @@ class LocalProfileStore internal constructor(
         dailyLimit: Double,
         goalTitle: String,
         goalTarget: Double,
-        existingProfileId: String = "local_user"
+        existingProfileId: String = "local_user",
+        rateOrigin: RateOrigin = RateOrigin.MANUAL
     ): LocalProfile {
         val cleanProfileId = existingProfileId.ifBlank { "local_user" }
         val cleanName = displayName.trim().ifBlank { "Usuario" }
@@ -63,6 +80,7 @@ class LocalProfileStore internal constructor(
         val cleanLimit = ExactCurrencyMath.roundMoney(dailyLimit.coerceIn(1.0, 10_000_000.0))
         val cleanGoalTitle = goalTitle.trim().ifBlank { "Fondo de emergencia" }
         val cleanGoalTarget = ExactCurrencyMath.roundMoney(goalTarget.coerceAtLeast(1.0))
+        val now = System.currentTimeMillis()
 
         dataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_COMPLETADO] = true
@@ -73,6 +91,14 @@ class LocalProfileStore internal constructor(
             prefs[Keys.INITIAL_DAILY_LIMIT] = cleanLimit
             prefs[Keys.INITIAL_GOAL_TITLE] = cleanGoalTitle
             prefs[Keys.INITIAL_GOAL_TARGET] = cleanGoalTarget
+            prefs[Keys.LAST_KNOWN_RATE] = cleanRate
+            if (cleanCurr == "USDT") {
+                prefs[Keys.LAST_KNOWN_USDT_RATE] = cleanRate
+            } else {
+                prefs[Keys.LAST_KNOWN_USD_RATE] = cleanRate
+            }
+            prefs[Keys.LAST_RATE_UPDATED_AT] = now
+            prefs[Keys.LAST_RATE_SOURCE] = rateOrigin.name
         }
 
         return LocalProfile(
@@ -83,7 +109,40 @@ class LocalProfileStore internal constructor(
             initialExchangeRate = cleanRate,
             initialDailyLimit = cleanLimit,
             initialGoalTitle = cleanGoalTitle,
-            initialGoalTarget = cleanGoalTarget
+            initialGoalTarget = cleanGoalTarget,
+            lastKnownRate = cleanRate,
+            lastKnownUsdRate = if (cleanCurr == "USD") cleanRate else 0.0,
+            lastKnownUsdtRate = if (cleanCurr == "USDT") cleanRate else 0.0,
+            lastRateUpdatedAt = now,
+            lastRateSource = rateOrigin.name
         )
+    }
+
+    suspend fun saveLastKnownRate(
+        activeRate: Double,
+        primaryCurrency: String,
+        origin: RateOrigin,
+        officialRate: Double? = null,
+        parallelRate: Double? = null,
+        updatedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        val cleanActive = ExactCurrencyMath.roundRate(activeRate)
+        val cleanCurr = primaryCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
+        dataStore.edit { prefs ->
+            prefs[Keys.PRIMARY_CURRENCY] = cleanCurr
+            prefs[Keys.LAST_KNOWN_RATE] = cleanActive
+            prefs[Keys.LAST_RATE_UPDATED_AT] = updatedAtMillis
+            prefs[Keys.LAST_RATE_SOURCE] = origin.name
+            if (officialRate != null && officialRate > 0.0) {
+                prefs[Keys.LAST_KNOWN_USD_RATE] = ExactCurrencyMath.roundRate(officialRate)
+            } else if (cleanCurr == "USD") {
+                prefs[Keys.LAST_KNOWN_USD_RATE] = cleanActive
+            }
+            if (parallelRate != null && parallelRate > 0.0) {
+                prefs[Keys.LAST_KNOWN_USDT_RATE] = ExactCurrencyMath.roundRate(parallelRate)
+            } else if (cleanCurr == "USDT") {
+                prefs[Keys.LAST_KNOWN_USDT_RATE] = cleanActive
+            }
+        }
     }
 }

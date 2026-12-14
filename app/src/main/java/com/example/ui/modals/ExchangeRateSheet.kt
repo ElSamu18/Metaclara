@@ -10,25 +10,34 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -36,29 +45,60 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DailyRate
+import com.example.data.model.RateOrigin
 import com.example.data.model.UserSettings
+import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.viewmodel.RateSyncUiState
+import com.example.util.ExactCurrencyMath
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExchangeRateSheet(
     settings: UserSettings,
+    rateSyncState: RateSyncUiState,
     rateHistory: List<DailyRate>,
+    onSwitchCurrency: (String) -> Unit,
+    onRefreshAutoRate: () -> Unit,
     onSave: (String, String, Double, Double) -> Unit,
     onDismiss: () -> Unit
 ) {
     val ext = LocalExtendedColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var primaryCurr by remember { mutableStateOf(settings.primaryCurrency) }
-    var secondaryCurr by remember { mutableStateOf(settings.secondaryCurrency) }
-    var rateText by remember { mutableStateOf(String.format(Locale.US, "%.2f", settings.exchangeRate)) }
-    var dailyLimitText by remember { mutableStateOf(String.format(Locale.US, "%.2f", settings.dailyLimitPrimary)) }
+    var primaryCurr by remember(settings.primaryCurrency) { mutableStateOf(settings.primaryCurrency) }
+    var secondaryCurr by remember(settings.secondaryCurrency) { mutableStateOf(settings.secondaryCurrency) }
+    var rateText by remember(settings.exchangeRate) {
+        mutableStateOf(String.format(Locale.US, "%.2f", settings.exchangeRate))
+    }
+    var dailyLimitText by remember(settings.dailyLimitPrimary) {
+        mutableStateOf(String.format(Locale.US, "%.2f", settings.dailyLimitPrimary))
+    }
+
+    LaunchedEffect(settings.exchangeRate, settings.primaryCurrency) {
+        primaryCurr = settings.primaryCurrency
+        rateText = String.format(Locale.US, "%.2f", settings.exchangeRate)
+    }
 
     val parsedRate = rateText.trim().replace(',', '.').toDoubleOrNull()
     val parsedLimit = dailyLimitText.trim().replace(',', '.').toDoubleOrNull()
+
+    val originColor = when (rateSyncState.origin) {
+        RateOrigin.AUTO_BCV, RateOrigin.AUTO_USDT -> EmeraldPrimary
+        RateOrigin.OFFLINE -> AmberAlert
+        RateOrigin.MANUAL -> ext.textSecondary
+    }
+    val updatedLabel = remember(rateSyncState.lastUpdatedAtMillis) {
+        if (rateSyncState.lastUpdatedAtMillis > 0L) {
+            SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(rateSyncState.lastUpdatedAtMillis))
+        } else {
+            "Hoy"
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -79,17 +119,75 @@ fun ExchangeRateSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
+            // Current source status pill + 1-tap auto-fetch button
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = originColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, originColor.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Origen: ${rateSyncState.origin.badgeLabel}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = originColor
+                        )
+                        Text(
+                            text = "Última actualización: $updatedLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.textSecondary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onRefreshAutoRate,
+                        enabled = !rateSyncState.isRefreshing,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("sheet_refresh_auto_rate_button")
+                    ) {
+                        if (rateSyncState.isRefreshing) {
+                            CircularProgressIndicator(
+                                color = EmeraldPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Actualizar", color = EmeraldPrimary, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
             Text(
-                text = "Moneda Principal",
+                text = "Moneda Principal (actualiza tasa automática al cambiar)",
                 style = MaterialTheme.typography.labelLarge,
                 color = ext.textSecondary
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("USD", "USDT").forEach { code ->
+                listOf("USD" to "USD (BCV)", "USDT" to "USDT (Paralelo)").forEach { (code, label) ->
                     FilterChip(
                         selected = primaryCurr == code,
-                        onClick = { primaryCurr = code },
-                        label = { Text(code) }
+                        onClick = {
+                            if (primaryCurr != code) {
+                                primaryCurr = code
+                                onSwitchCurrency(code)
+                            }
+                        },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("sheet_currency_${code.lowercase()}")
                     )
                 }
             }
@@ -113,7 +211,7 @@ fun ExchangeRateSheet(
             OutlinedTextField(
                 value = rateText,
                 onValueChange = { rateText = it },
-                label = { Text("Tasa de hoy (1 $primaryCurr = ? Bs.)") },
+                label = { Text("Editar tasa manualmente (1 $primaryCurr = ? Bs.)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier
@@ -145,7 +243,7 @@ fun ExchangeRateSheet(
                     .height(50.dp)
                     .testTag("save_exchange_rate_button")
             ) {
-                Text("Guardar tasa y límites", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Guardar tasa manual y límites", color = Color.White, fontWeight = FontWeight.Bold)
             }
 
             if (rateHistory.isNotEmpty()) {
@@ -176,7 +274,7 @@ fun ExchangeRateSheet(
                                     color = ext.textSecondary
                                 )
                                 Text(
-                                    text = "1 $primaryCurr = ${String.format(Locale.US, "%.2f", entry.rate)} Bs.",
+                                    text = "1 $primaryCurr = ${ExactCurrencyMath.formatRateVe(entry.rate)} Bs.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface

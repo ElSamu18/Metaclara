@@ -44,6 +44,13 @@ enum class ChallengeStatus(val labelEs: String) {
 inline fun <reified T : Enum<T>> safeEnumValue(raw: String, default: T): T =
     enumValues<T>().firstOrNull { it.name == raw } ?: default
 
+enum class RateOrigin(val badgeLabel: String) {
+    AUTO_BCV("Auto BCV"),
+    AUTO_USDT("Auto USDT"),
+    MANUAL("Manual"),
+    OFFLINE("Offline")
+}
+
 data class LocalProfile(
     val onboardingCompletado: Boolean = false,
     val profileId: String = "local_user",
@@ -52,8 +59,16 @@ data class LocalProfile(
     val initialExchangeRate: Double = 48.50,
     val initialDailyLimit: Double = 40.0,
     val initialGoalTitle: String = "Fondo de Emergencia",
-    val initialGoalTarget: Double = 2000.0
-)
+    val initialGoalTarget: Double = 2000.0,
+    val lastKnownRate: Double = 0.0,
+    val lastKnownUsdRate: Double = 0.0,
+    val lastKnownUsdtRate: Double = 0.0,
+    val lastRateUpdatedAt: Long = 0L,
+    val lastRateSource: String = RateOrigin.MANUAL.name
+) {
+    val rateOriginEnum: RateOrigin
+        get() = safeEnumValue(lastRateSource, RateOrigin.MANUAL)
+}
 
 data class UserSettings(
     val id: String = "preferences",

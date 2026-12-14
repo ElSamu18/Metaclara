@@ -146,6 +146,15 @@ object ExactCurrencyMath {
         return "Bs. ${df.format(roundMoney(amount))}"
     }
 
+    fun formatRateVe(rate: Double): String {
+        val symbols = java.text.DecimalFormatSymbols(java.util.Locale("es", "VE")).apply {
+            groupingSeparator = '.'
+            decimalSeparator = ','
+        }
+        val df = java.text.DecimalFormat("#,##0.00", symbols)
+        return df.format(roundMoney(rate))
+    }
+
     fun formatUsd(amount: Double): String =
         java.lang.String.format(java.util.Locale.US, "$%,.2f USD", roundMoney(amount))
 }

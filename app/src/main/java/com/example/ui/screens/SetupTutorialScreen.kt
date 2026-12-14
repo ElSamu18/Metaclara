@@ -46,7 +46,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.LocalProfile
+import com.example.data.model.RateOrigin
+import com.example.data.remote.ExchangeRateService
+import com.example.data.remote.FetchRatesResult
+import com.example.ui.components.BrandLogo
+import com.example.ui.components.BrandLogoVariant
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
@@ -86,20 +93,23 @@ fun SetupTutorialScreen(
         exchangeRate: Double,
         dailyLimit: Double,
         goalTitle: String,
-        goalTarget: Double
+        goalTarget: Double,
+        rateOrigin: RateOrigin
     ) -> Unit
 ) {
     val ext = LocalExtendedColors.current
+    val rateService = remember { ExchangeRateService() }
     var currentStep by rememberSaveable { mutableIntStateOf(0) }
 
     var nameText by rememberSaveable { mutableStateOf(initialProfile.displayName) }
     var primaryCurrency by rememberSaveable {
         mutableStateOf(initialProfile.preferredPrimaryCurrency.ifBlank { "USD" })
     }
-    var exchangeRateText by rememberSaveable {
-        mutableStateOf(
-            String.format(Locale.US, "%.2f", initialProfile.initialExchangeRate.coerceAtLeast(1.0))
-        )
+    var autoRate by rememberSaveable {
+        mutableDoubleStateOf(initialProfile.initialExchangeRate.coerceAtLeast(1.0))
+    }
+    var autoRateOrigin by rememberSaveable {
+        mutableStateOf(RateOrigin.OFFLINE.name)
     }
     var dailyLimitText by rememberSaveable {
         mutableStateOf(
@@ -113,6 +123,18 @@ fun SetupTutorialScreen(
         mutableStateOf(initialProfile.initialGoalTarget.coerceAtLeast(10.0).toInt().toString())
     }
     var stepError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(primaryCurrency) {
+        when (val res = rateService.fetchExchangeRates(primaryCurrency)) {
+            is FetchRatesResult.Success -> {
+                autoRate = res.appliedRate
+                autoRateOrigin = res.origin.name
+            }
+            is FetchRatesResult.Offline -> {
+                autoRateOrigin = RateOrigin.OFFLINE.name
+            }
+        }
+    }
 
     BackHandler {
         if (currentStep > 0) {
@@ -202,7 +224,7 @@ fun SetupTutorialScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("1. Tu perfil", "2. Reglas del día", "3. Primera meta").forEachIndexed { idx, label ->
+                    listOf("1. Tu perfil", "2. Límite diario", "3. Primera meta").forEachIndexed { idx, label ->
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
@@ -215,14 +237,23 @@ fun SetupTutorialScreen(
             }
 
             // Step content
-            Box(
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = 16.dp),
-                contentAlignment = Alignment.Center
+                    .padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                BrandLogo(
+                    variant = BrandLogoVariant.FULL,
+                    contentDescription = "Logo MetaClara - Ahorro Inteligente",
+                    modifier = Modifier
+                        .height(92.dp)
+                        .fillMaxWidth()
+                )
+
                 AnimatedContent(targetState = currentStep, label = "setup_step_anim") { step ->
                     when (step) {
                         0 -> StepOneProfile(
@@ -238,11 +269,8 @@ fun SetupTutorialScreen(
 
                         1 -> StepTwoDailyRules(
                             primaryCurrency = primaryCurrency,
-                            exchangeRateText = exchangeRateText,
-                            onRateChange = {
-                                exchangeRateText = it
-                                stepError = null
-                            },
+                            autoRate = autoRate,
+                            autoRateOrigin = RateOrigin.entries.firstOrNull { it.name == autoRateOrigin } ?: RateOrigin.OFFLINE,
                             dailyLimitText = dailyLimitText,
                             onDailyLimitChange = {
                                 dailyLimitText = it
@@ -313,27 +341,20 @@ fun SetupTutorialScreen(
                             }
 
                             1 -> {
-                                val parsedRate = parseFlexibleDecimal(exchangeRateText)
                                 val parsedLimit = parseFlexibleDecimal(dailyLimitText)
-                                when {
-                                    parsedRate == null || parsedRate <= 0.0 -> {
-                                        stepError = "Ingresa una tasa válida mayor que 0."
-                                    }
-                                    parsedLimit == null || parsedLimit <= 0.0 -> {
-                                        stepError = "Ingresa un límite máximo diario mayor que 0."
-                                    }
-                                    else -> {
-                                        stepError = null
-                                        currentStep = 2
-                                    }
+                                if (parsedLimit == null || parsedLimit <= 0.0) {
+                                    stepError = "Ingresa un límite máximo diario mayor que 0."
+                                } else {
+                                    stepError = null
+                                    currentStep = 2
                                 }
                             }
 
                             else -> {
                                 val cleanTitle = goalTitleText.trim()
                                 val parsedTarget = parseFlexibleDecimal(goalTargetText)
-                                val parsedRate = parseFlexibleDecimal(exchangeRateText) ?: 48.50
                                 val parsedLimit = parseFlexibleDecimal(dailyLimitText) ?: 40.0
+                                val resolvedOrigin = RateOrigin.entries.firstOrNull { it.name == autoRateOrigin } ?: RateOrigin.OFFLINE
                                 when {
                                     cleanTitle.isEmpty() -> {
                                         stepError = "Escribe qué meta quieres lograr."
@@ -346,10 +367,11 @@ fun SetupTutorialScreen(
                                         onFinishSetup(
                                             nameText.trim(),
                                             primaryCurrency,
-                                            parsedRate,
+                                            autoRate,
                                             parsedLimit,
                                             cleanTitle,
-                                            parsedTarget
+                                            parsedTarget,
+                                            resolvedOrigin
                                         )
                                     }
                                 }
@@ -558,35 +580,21 @@ private fun StepOneProfile(
 @Composable
 private fun StepTwoDailyRules(
     primaryCurrency: String,
-    exchangeRateText: String,
-    onRateChange: (String) -> Unit,
+    autoRate: Double,
+    autoRateOrigin: RateOrigin,
     dailyLimitText: String,
     onDailyLimitChange: (String) -> Unit,
     errorText: String?
 ) {
     val ext = LocalExtendedColors.current
-    val parsedRate = parseFlexibleDecimal(exchangeRateText)
     val parsedLimit = parseFlexibleDecimal(dailyLimitText)
 
     SetupStepShell(
         icon = Icons.Rounded.CurrencyExchange,
         accent = SkyInfo,
-        title = "Reglas del día",
-        explanation = "Cada día la app recuerda la tasa vigente y la congela en tus movimientos de ese día, para que cuando cambie mañana nunca altere tus cuentas anteriores."
+        title = "Tu límite diario",
+        explanation = "Define cuánto puedes gastar como máximo al día. La tasa de cambio del dólar se actualizará automáticamente al entrar y quedará congelada en cada movimiento."
     ) {
-        OutlinedTextField(
-            value = exchangeRateText,
-            onValueChange = onRateChange,
-            label = { Text("Tasa de hoy (1 $primaryCurrency = Bs.)") },
-            placeholder = { Text("Ej. 48.50") },
-            prefix = { Text("Bs. ") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("setup_rate_input")
-        )
-
         OutlinedTextField(
             value = dailyLimitText,
             onValueChange = onDailyLimitChange,
@@ -601,30 +609,43 @@ private fun StepTwoDailyRules(
                 .testTag("setup_daily_limit_input")
         )
 
-        if (parsedRate != null && parsedRate > 0.0 && parsedLimit != null && parsedLimit > 0.0) {
-            val limitInBs = ExactCurrencyMath.convertUsdToBs(parsedLimit, parsedRate)
+        if (parsedLimit != null && parsedLimit > 0.0) {
+            val showAutoEquiv = autoRateOrigin != RateOrigin.OFFLINE && autoRate > 0.0
+            val limitInBs = ExactCurrencyMath.convertUsdToBs(parsedLimit, autoRate)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = ext.emeraldSoft,
                 border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.3f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "Tu tope diario hoy:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${String.format(Locale.US, "$%,.2f %s", parsedLimit, primaryCurrency)} · ${ExactCurrencyMath.formatBsVe(limitInBs)}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = EmeraldPrimary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Tu tope diario:",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = String.format(Locale.US, "$%,.2f %s", parsedLimit, primaryCurrency),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldPrimary
+                        )
+                    }
+                    if (showAutoEquiv) {
+                        Text(
+                            text = "≈ ${ExactCurrencyMath.formatBsVe(limitInBs)} · Tasa ${autoRateOrigin.badgeLabel} (${ExactCurrencyMath.formatRateVe(autoRate)} Bs.)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.textSecondary
+                        )
+                    }
                 }
             }
         }

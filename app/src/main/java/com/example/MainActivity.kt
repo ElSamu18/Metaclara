@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,11 +52,12 @@ import com.example.data.model.LocalProfile
 import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.data.repository.RoomFinanceRepository
+import com.example.ui.components.BrandLogo
+import com.example.ui.components.BrandLogoVariant
 import com.example.ui.components.MainTab
 import com.example.ui.components.MetaClaraBottomBar
 import com.example.ui.components.MetaClaraHeader
 import com.example.ui.modals.CaptureSheet
-import com.example.ui.modals.DailyRatePromptDialog
 import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
 import com.example.ui.modals.ImpulseSimulatorSheet
@@ -70,9 +73,6 @@ import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.ui.viewmodel.MetaClaraViewModel
 import com.example.ui.viewmodel.StreamUiState
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,7 +101,21 @@ fun MetaClaraRoot() {
                 color = MaterialTheme.colorScheme.background
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = EmeraldPrimary)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        BrandLogo(
+                            variant = BrandLogoVariant.ICON,
+                            contentDescription = "MetaClara",
+                            modifier = Modifier.size(72.dp)
+                        )
+                        CircularProgressIndicator(
+                            color = EmeraldPrimary,
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp
+                        )
+                    }
                 }
             }
         }
@@ -119,7 +133,7 @@ fun MetaClaraRoot() {
                     SetupTutorialScreen(
                         initialProfile = profile,
                         onBackToWelcome = { onboardingPage = 0 },
-                        onFinishSetup = { name, primaryCurr, rate, dailyLimit, goalTitle, goalTarget ->
+                        onFinishSetup = { name, primaryCurr, rate, dailyLimit, goalTitle, goalTarget, rateOrigin ->
                             scope.launch {
                                 profileStore.completeOnboarding(
                                     displayName = name,
@@ -128,7 +142,8 @@ fun MetaClaraRoot() {
                                     dailyLimit = dailyLimit,
                                     goalTitle = goalTitle,
                                     goalTarget = goalTarget,
-                                    existingProfileId = profile.profileId
+                                    existingProfileId = profile.profileId,
+                                    rateOrigin = rateOrigin
                                 )
                             }
                         }
@@ -167,7 +182,8 @@ fun MetaClaraAppShell(
                 MetaClaraViewModel(
                     repository = repo,
                     financeEngine = LocalFinanceEngine(),
-                    currentUserId = sessionKey
+                    currentUserId = sessionKey,
+                    profileStore = profileStore
                 )
             }
         }
@@ -179,6 +195,7 @@ fun MetaClaraAppShell(
     val auditAiState by viewModel.auditAiState.collectAsStateWithLifecycle()
     val extractedTag by viewModel.extractedTagState.collectAsStateWithLifecycle()
     val rewardCelebration by viewModel.rewardCelebrationAmount.collectAsStateWithLifecycle()
+    val rateSyncState by viewModel.rateSyncState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
@@ -196,7 +213,6 @@ fun MetaClaraAppShell(
     var showExchangeRateSheet by remember { mutableStateOf(false) }
     var revisitingOnboarding by rememberSaveable { mutableStateOf(false) }
     var revisitPage by rememberSaveable { mutableIntStateOf(0) }
-    val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
 
     if (currentTab != MainTab.INICIO && !revisitingOnboarding) {
         BackHandler {
@@ -235,7 +251,7 @@ fun MetaClaraAppShell(
                         onBackToWelcome = { revisitPage = 0 },
                         canDismiss = true,
                         onDismiss = { revisitingOnboarding = false },
-                        onFinishSetup = { name, primaryCurr, rate, dailyLimit, goalTitle, goalTarget ->
+                        onFinishSetup = { name, primaryCurr, rate, dailyLimit, goalTitle, goalTarget, rateOrigin ->
                             scope.launch {
                                 profileStore.completeOnboarding(
                                     displayName = name,
@@ -244,7 +260,8 @@ fun MetaClaraAppShell(
                                     dailyLimit = dailyLimit,
                                     goalTitle = goalTitle,
                                     goalTarget = goalTarget,
-                                    existingProfileId = localProfile.profileId
+                                    existingProfileId = localProfile.profileId,
+                                    rateOrigin = rateOrigin
                                 )
                                 viewModel.applyOnboardingUpdate(
                                     primaryCurrency = primaryCurr,
@@ -340,8 +357,10 @@ fun MetaClaraAppShell(
                             MetaClaraHeader(
                                 displayName = localProfile.displayName.ifBlank { viewModel.ownerDisplayName },
                                 settings = data.settings,
+                                rateSyncState = rateSyncState,
                                 showGreetingAndStreak = currentTab == MainTab.INICIO,
                                 onEditExchangeRate = { showExchangeRateSheet = true },
+                                onRefreshExchangeRate = { viewModel.refreshExchangeRatesManual() },
                                 onToggleTheme = { viewModel.toggleTheme() }
                             )
 
@@ -498,21 +517,14 @@ fun MetaClaraAppShell(
                         if (showExchangeRateSheet) {
                             ExchangeRateSheet(
                                 settings = data.settings,
+                                rateSyncState = rateSyncState,
                                 rateHistory = data.rateHistory,
+                                onSwitchCurrency = { newCurr -> viewModel.switchPrimaryCurrency(newCurr) },
+                                onRefreshAutoRate = { viewModel.refreshExchangeRatesManual() },
                                 onSave = { pCurr, sCurr, rate, limit ->
                                     viewModel.saveExchangeAndBudgetSettings(pCurr, sCurr, rate, limit)
                                 },
                                 onDismiss = { showExchangeRateSheet = false }
-                            )
-                        }
-
-                        if (data.needsDailyRatePrompt(todayIso) && !showExchangeRateSheet) {
-                            DailyRatePromptDialog(
-                                primaryCurrency = data.settings.primaryCurrency,
-                                yesterdayRate = data.yesterdayReferenceRate(todayIso),
-                                lastRateDate = data.settings.lastRateDate,
-                                onSaveTodayRate = { newRate -> viewModel.saveTodayRate(newRate) },
-                                onKeepYesterdayRate = { viewModel.keepYesterdayRate() }
                             )
                         }
                     }
