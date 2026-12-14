@@ -11,23 +11,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.AutoGraph
-import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoGraph
-import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,13 +30,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 
@@ -54,16 +45,14 @@ enum class MainTab(
     val unselectedIcon: ImageVector
 ) {
     INICIO("inicio", "Inicio", Icons.Rounded.Home, Icons.Outlined.Home),
-    BOLSILLOS("bolsillos", "Bolsillos", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
-    METAS("metas", "Metas", Icons.Rounded.Flag, Icons.Outlined.Flag),
-    AUDITOR("auditor", "Auditor IA", Icons.Rounded.AutoGraph, Icons.Outlined.AutoGraph)
+    AHORRO("ahorro", "Ahorro", Icons.Rounded.Savings, Icons.Outlined.Savings),
+    RESUMEN("resumen", "Resumen", Icons.Rounded.Assessment, Icons.Outlined.Assessment)
 }
 
 @Composable
 fun MetaClaraBottomBar(
     currentTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
-    onQuickCaptureClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
@@ -72,82 +61,32 @@ fun MetaClaraBottomBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, ext.cardBorder),
-            tonalElevation = 6.dp,
-            shadowElevation = 10.dp
+            tonalElevation = 4.dp,
+            shadowElevation = 8.dp
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BottomNavItem(
-                    tab = MainTab.INICIO,
-                    selected = currentTab == MainTab.INICIO,
-                    onClick = { onSelectTab(MainTab.INICIO) },
-                    modifier = Modifier.weight(1f)
-                )
-                BottomNavItem(
-                    tab = MainTab.BOLSILLOS,
-                    selected = currentTab == MainTab.BOLSILLOS,
-                    onClick = { onSelectTab(MainTab.BOLSILLOS) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                // Spacer for centered elevated FAB
-                Spacer(modifier = Modifier.weight(0.9f))
-
-                BottomNavItem(
-                    tab = MainTab.METAS,
-                    selected = currentTab == MainTab.METAS,
-                    onClick = { onSelectTab(MainTab.METAS) },
-                    modifier = Modifier.weight(1f)
-                )
-                BottomNavItem(
-                    tab = MainTab.AUDITOR,
-                    selected = currentTab == MainTab.AUDITOR,
-                    onClick = { onSelectTab(MainTab.AUDITOR) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Highlighted Central Floating Capture Button (+)
-        FloatingActionButton(
-            onClick = onQuickCaptureClick,
-            shape = CircleShape,
-            containerColor = EmeraldPrimary,
-            contentColor = Color.White,
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp),
-            modifier = Modifier
-                .offset(y = (-18).dp)
-                .size(60.dp)
-                .testTag("fab_quick_capture")
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(60.dp)
-                    .background(
-                        Brush.linearGradient(listOf(EmeraldPrimary, EmeraldDark)),
-                        CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Captura rápida",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
+                MainTab.entries.forEach { tab ->
+                    BottomNavItem(
+                        tab = tab,
+                        selected = currentTab == tab,
+                        onClick = { onSelectTab(tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -177,7 +116,7 @@ private fun BottomNavItem(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (selected) ext.emeraldSoft else Color.Transparent)
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
             Icon(
                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,

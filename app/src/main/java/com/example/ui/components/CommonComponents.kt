@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -42,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.UserSettings
-import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
@@ -61,17 +59,18 @@ fun formatCurrency(amount: Double, currencyCode: String): String {
 fun MetaClaraHeader(
     displayName: String,
     settings: UserSettings,
+    showGreetingAndStreak: Boolean,
     onEditExchangeRate: () -> Unit,
     onToggleTheme: () -> Unit,
-    onOpenHelp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = 20.dp, vertical = 6.dp)
     ) {
+        // Minimal fixed top bar: Logo MetaClara + Editable Rate + Theme Icon
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -80,8 +79,8 @@ fun MetaClaraHeader(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(EmeraldPrimary, EmeraldDark)
@@ -93,7 +92,7 @@ fun MetaClaraHeader(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = "Logo MetaClara",
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -106,7 +105,6 @@ fun MetaClaraHeader(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Interactive Exchange Rate Badge
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surface,
@@ -118,22 +116,23 @@ fun MetaClaraHeader(
                         .testTag("exchange_rate_badge")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${settings.primaryCurrency} · ${
+                            text = "1 ${settings.primaryCurrency} = ${
                                 String.format(Locale.US, "%.2f", settings.exchangeRate)
-                            } ${settings.secondaryCurrency}",
+                            } Bs.",
                             style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Editar tasa de cambio",
                             tint = ext.textSecondary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -148,60 +147,55 @@ fun MetaClaraHeader(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
-                IconButton(
-                    onClick = onOpenHelp,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("help_onboarding_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                        contentDescription = "Ver bienvenida y tutorial",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "¡Hola, $displayName! 👋",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Surface(
-                color = ext.emeraldSoft,
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f))
+        // Greeting + Streak badge shown ONLY on Inicio tab
+        if (showGreetingAndStreak) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("inicio_greeting_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Text(
+                    text = "Hola, $displayName",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    color = ext.emeraldSoft,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
+                    modifier = Modifier.testTag("inicio_streak_badge")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalFireDepartment,
-                        contentDescription = "Racha de ahorro",
-                        tint = EmeraldPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "${settings.streakDays}d racha",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = EmeraldPrimary
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalFireDepartment,
+                            contentDescription = "Racha de ahorro",
+                            tint = EmeraldPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${settings.streakDays}d racha",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldPrimary
+                        )
+                    }
                 }
             }
         }

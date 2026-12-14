@@ -3,14 +3,12 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,7 +41,6 @@ import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Work
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,10 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,10 +80,9 @@ import kotlin.math.abs
 @Composable
 fun HomeScreen(
     state: MetaClaraDashboardState,
-    onOpenCaptureExpense: () -> Unit,
-    onOpenCaptureIncome: () -> Unit,
+    onOpenCapture: () -> Unit,
     onOpenSimulator: () -> Unit,
-    onOpenGoalsTab: () -> Unit,
+    onOpenSavingsTab: () -> Unit,
     onOpenAllMovements: () -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
     onDeleteTransaction: (TransactionItem) -> Unit,
@@ -100,8 +92,6 @@ fun HomeScreen(
     val settings = state.settings
     val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
     val currentMonthPrefix = remember(todayIso) { todayIso.take(7) }
-
-    var quickTypeFilter by remember { mutableStateOf(MovementTypeFilter.ALL) }
 
     val todayExpenses = remember(state.transactions, todayIso) {
         state.transactions.filter { it.kindEnum == TxKind.EXPENSE && it.dateIso == todayIso }
@@ -123,30 +113,15 @@ fun HomeScreen(
     val totalIncomeUsd = remember(monthIncomes) {
         ExactCurrencyMath.sumAmounts(monthIncomes.map { it.frozenUsd })
     }
-    val totalIncomeBs = remember(monthIncomes) {
-        ExactCurrencyMath.sumAmounts(monthIncomes.map { it.frozenBs })
-    }
     val totalExpenseUsd = remember(monthExpenses) {
         ExactCurrencyMath.sumAmounts(monthExpenses.map { it.frozenUsd })
-    }
-    val totalExpenseBs = remember(monthExpenses) {
-        ExactCurrencyMath.sumAmounts(monthExpenses.map { it.frozenBs })
     }
     val netFlowUsd = remember(totalIncomeUsd, totalExpenseUsd) {
         ExactCurrencyMath.subtract(totalIncomeUsd, totalExpenseUsd)
     }
-    val netFlowBs = remember(totalIncomeBs, totalExpenseBs) {
-        ExactCurrencyMath.subtract(totalIncomeBs, totalExpenseBs)
-    }
 
-    val filteredRecent = remember(state.transactions, quickTypeFilter) {
-        state.transactions.filter { tx ->
-            when (quickTypeFilter) {
-                MovementTypeFilter.ALL -> true
-                MovementTypeFilter.INCOME -> tx.kindEnum != TxKind.EXPENSE
-                MovementTypeFilter.EXPENSE -> tx.kindEnum == TxKind.EXPENSE
-            }
-        }.take(10)
+    val recentThree = remember(state.transactions) {
+        state.transactions.take(3)
     }
 
     val secondaryEquivalent = ExactCurrencyMath.convertUsdToBs(state.availableTodayPrimary, settings.exchangeRate)
@@ -159,10 +134,10 @@ fun HomeScreen(
             modifier = Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Hero Balance & Primary Goal Card
+            // 1. Hero Card: Disponible hoy (USD + Bs.) + Primary Goal progress bar inside
             item {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -172,36 +147,13 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Disponible hoy",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = ext.textSecondary
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = ext.emeraldSoft,
-                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.4f)),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(onClick = onOpenCaptureIncome)
-                                    .testTag("home_income_split_chip")
-                            ) {
-                                Text(
-                                    text = "+ Ingreso",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = EmeraldPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = "Disponible hoy",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ext.textSecondary
+                        )
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
                             text = formatCurrency(state.availableTodayPrimary, settings.primaryCurrency),
@@ -212,22 +164,22 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.height(2.dp))
 
                         Text(
-                            text = "≈ ${ExactCurrencyMath.formatBsVe(secondaryEquivalent)} · Fondo Libre",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "≈ ${ExactCurrencyMath.formatBsVe(secondaryEquivalent)}",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = ext.textSecondary
                         )
 
                         val goal = state.primaryGoal
                         if (goal != null) {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            HorizontalDivider(color = ext.cardBorder)
                             Spacer(modifier = Modifier.height(14.dp))
+                            HorizontalDivider(color = ext.cardBorder)
+                            Spacer(modifier = Modifier.height(12.dp))
 
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onOpenGoalsTab)
+                                    .clickable(onClick = onOpenSavingsTab)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -253,10 +205,10 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "${formatCurrency(goal.savedPrimary, settings.primaryCurrency)} / ${formatCurrency(goal.targetPrimary, settings.primaryCurrency)}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = ext.textSecondary
                                 )
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 AnimatedEmeraldProgressBar(progress = goal.progressFraction)
                             }
                         }
@@ -264,20 +216,7 @@ fun HomeScreen(
                 }
             }
 
-            // Monthly Cash Flow Card (3 indicators + visual comparative bar)
-            item {
-                MonthlyCashFlowCard(
-                    totalIncomeUsd = totalIncomeUsd,
-                    totalIncomeBs = totalIncomeBs,
-                    totalExpenseUsd = totalExpenseUsd,
-                    totalExpenseBs = totalExpenseBs,
-                    netFlowUsd = netFlowUsd,
-                    netFlowBs = netFlowBs,
-                    primaryCurrency = settings.primaryCurrency
-                )
-            }
-
-            // Two Featured Quick Action Cards
+            // 2. Only 2 side-by-side action buttons: + Registrar | ¿Me lo compro?
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -288,9 +227,9 @@ fun HomeScreen(
                         color = EmeraldPrimary,
                         modifier = Modifier
                             .weight(1f)
-                            .height(104.dp)
+                            .height(88.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onOpenCaptureExpense)
+                            .clickable(onClick = onOpenCapture)
                             .testTag("home_capture_card")
                     ) {
                         Box(
@@ -299,10 +238,13 @@ fun HomeScreen(
                                 .background(
                                     Brush.linearGradient(listOf(EmeraldPrimary, EmeraldDark))
                                 )
-                                .padding(14.dp),
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Rounded.Add,
@@ -312,28 +254,28 @@ fun HomeScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Anotar egreso",
+                                        text = "Registrar",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Mic,
-                                        contentDescription = "Nota de voz",
+                                        contentDescription = "Dictar por voz",
                                         tint = Color.White.copy(alpha = 0.9f),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.CameraAlt,
-                                        contentDescription = "Escanear ticket",
+                                        contentDescription = "Escanear factura",
                                         tint = Color.White.copy(alpha = 0.9f),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -346,7 +288,7 @@ fun HomeScreen(
                         border = BorderStroke(1.5.dp, AmberAlert.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .weight(1f)
-                            .height(104.dp)
+                            .height(88.dp)
                             .clip(RoundedCornerShape(20.dp))
                             .clickable(onClick = onOpenSimulator)
                             .testTag("home_simulator_card")
@@ -354,7 +296,7 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(14.dp),
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
@@ -362,26 +304,33 @@ fun HomeScreen(
                                 imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                                 contentDescription = null,
                                 tint = AmberAlert,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "¿Me lo compro?",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (ext.isDark) AmberAlert else Color(0xFF92400E)
-                            )
-                            Text(
-                                text = "Simulador IA",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (ext.isDark) AmberAlert.copy(alpha = 0.8f) else Color(0xFFB45309)
+                                color = if (ext.isDark) AmberAlert else Color(0xFF92400E),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
 
-            // Daily Limit & Ant-Expense Status Alert
+            // 3. Single-row compact monthly summary strip: Ingresos | Egresos | Balance
+            item {
+                CompactMonthlyStrip(
+                    totalIncomeUsd = totalIncomeUsd,
+                    totalExpenseUsd = totalExpenseUsd,
+                    netFlowUsd = netFlowUsd,
+                    primaryCurrency = settings.primaryCurrency
+                )
+            }
+
+            // Daily Limit / Ant-Expense Alert (shown only when relevant)
             if (isOverDailyLimit || todayAntCount > 0) {
                 item {
                     val alertColor = if (isOverDailyLimit) CoralDanger else AmberAlert
@@ -389,7 +338,7 @@ fun HomeScreen(
                     val alertText = if (isOverDailyLimit) {
                         "Excediste tu límite diario (${formatCurrency(todaySpentPrimary, settings.primaryCurrency)} / ${formatCurrency(settings.dailyLimitPrimary, settings.primaryCurrency)})"
                     } else {
-                        "Alerta hormiga: llevas $todayAntCount gasto(s) hormiga hoy. ¡Cuida tu racha!"
+                        "Llevas $todayAntCount gasto(s) hormiga hoy. ¡Cuida tu racha!"
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -398,19 +347,19 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.WarningAmber,
                                 contentDescription = "Alerta de presupuesto",
                                 tint = alertColor,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = alertText,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Medium
                             )
@@ -419,90 +368,73 @@ fun HomeScreen(
                 }
             }
 
-            // Recent Movements Header + Filter Chips + "Ver todos"
+            // 4. Last 3 movements + "Ver todos"
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Últimos movimientos",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    TextButton(
+                        onClick = onOpenAllMovements,
+                        modifier = Modifier.testTag("home_view_all_movements_button")
                     ) {
                         Text(
-                            text = "Movimientos",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
+                            text = "Ver todos",
+                            color = EmeraldPrimary,
+                            fontWeight = FontWeight.Bold
                         )
-                        TextButton(
-                            onClick = onOpenAllMovements,
-                            modifier = Modifier.testTag("home_view_all_movements_button")
-                        ) {
-                            Text(
-                                text = "Ver historial (${state.transactions.size})",
-                                color = EmeraldPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                tint = EmeraldPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MovementTypeFilter.entries.forEach { filter ->
-                            FilterChip(
-                                selected = quickTypeFilter == filter,
-                                onClick = { quickTypeFilter = filter },
-                                label = { Text(filter.label) },
-                                modifier = Modifier.testTag("home_filter_${filter.name.lowercase()}")
-                            )
-                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = EmeraldPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
 
-            if (filteredRecent.isEmpty()) {
+            if (recentThree.isEmpty()) {
                 item {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, ext.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier.padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ReceiptLong,
                                 contentDescription = null,
                                 tint = ext.textSecondary,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(32.dp)
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Sin movimientos para mostrar",
+                                text = "Aún no tienes movimientos",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Toca + para registrar un ingreso o egreso en Bs. o USD.",
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = "Toca \"+ Registrar\" para anotar un gasto o ingreso.",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = ext.textSecondary
                             )
                         }
                     }
                 }
             } else {
-                items(filteredRecent, key = { it.id }) { tx ->
+                items(recentThree, key = { it.id }) { tx ->
                     TransactionRowCard(
                         tx = tx,
                         primaryCurrency = settings.primaryCurrency,
@@ -516,13 +448,10 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MonthlyCashFlowCard(
+private fun CompactMonthlyStrip(
     totalIncomeUsd: Double,
-    totalIncomeBs: Double,
     totalExpenseUsd: Double,
-    totalExpenseBs: Double,
     netFlowUsd: Double,
-    netFlowBs: Double,
     primaryCurrency: String
 ) {
     val ext = LocalExtendedColors.current
@@ -530,155 +459,74 @@ private fun MonthlyCashFlowCard(
     val netColor = if (isPositive) EmeraldPrimary else CoralDanger
     val netSign = if (isPositive) "+" else "-"
 
-    val combinedFlow = (totalIncomeUsd + totalExpenseUsd).coerceAtLeast(0.0)
-    val incomeRatio = if (combinedFlow > 0.0) (totalIncomeUsd / combinedFlow).toFloat().coerceIn(0f, 1f) else 0.5f
-
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, ext.cardBorder),
-        tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("home_monthly_cashflow_card")
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Flujo de caja del mes",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Entradas vs Salidas",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ext.textSecondary
-                )
-            }
-
-            // 3 compact indicators
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CashFlowIndicator(
-                    label = "Ingresos totales",
-                    usdText = "+${formatCurrency(totalIncomeUsd, primaryCurrency)}",
-                    bsText = ExactCurrencyMath.formatBsVe(totalIncomeBs),
-                    valueColor = EmeraldPrimary,
-                    bgColor = ext.emeraldSoft,
-                    modifier = Modifier.weight(1f)
-                )
-                CashFlowIndicator(
-                    label = "Egresos totales",
-                    usdText = "-${formatCurrency(totalExpenseUsd, primaryCurrency)}",
-                    bsText = ExactCurrencyMath.formatBsVe(totalExpenseBs),
-                    valueColor = CoralDanger,
-                    bgColor = ext.coralSoft,
-                    modifier = Modifier.weight(1f)
-                )
-                CashFlowIndicator(
-                    label = "Balance neto",
-                    usdText = "$netSign${formatCurrency(abs(netFlowUsd), primaryCurrency)}",
-                    bsText = "$netSign${ExactCurrencyMath.formatBsVe(abs(netFlowBs))}",
-                    valueColor = netColor,
-                    bgColor = if (isPositive) ext.emeraldSoft else ext.coralSoft,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Comparative visual bar (Emerald incoming vs Coral outgoing)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(CircleShape)
-                        .background(if (combinedFlow > 0.0) CoralDanger else ext.surfaceElevated)
-                ) {
-                    if (combinedFlow > 0.0 && incomeRatio > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(incomeRatio)
-                                .fillMaxHeight()
-                                .background(EmeraldPrimary)
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val inPct = if (combinedFlow > 0.0) (incomeRatio * 100).toInt() else 0
-                    val outPct = if (combinedFlow > 0.0) (100 - inPct) else 0
-                    Text(
-                        text = "Entra $inPct%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Sale $outPct%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CoralDanger,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
+            CompactStripMetric(
+                label = "Ingresos",
+                valueText = "+${formatCurrency(totalIncomeUsd, primaryCurrency)}",
+                valueColor = EmeraldPrimary,
+                alignment = Alignment.Start,
+                modifier = Modifier.weight(1f)
+            )
+            CompactStripMetric(
+                label = "Egresos",
+                valueText = "-${formatCurrency(totalExpenseUsd, primaryCurrency)}",
+                valueColor = CoralDanger,
+                alignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f)
+            )
+            CompactStripMetric(
+                label = "Balance",
+                valueText = "$netSign${formatCurrency(abs(netFlowUsd), primaryCurrency)}",
+                valueColor = netColor,
+                alignment = Alignment.End,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
 
 @Composable
-private fun CashFlowIndicator(
+private fun CompactStripMetric(
     label: String,
-    usdText: String,
-    bsText: String,
+    valueText: String,
     valueColor: Color,
-    bgColor: Color,
+    alignment: Alignment.Horizontal,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = bgColor.copy(alpha = 0.55f),
-        modifier = modifier
+    Column(
+        modifier = modifier,
+        horizontalAlignment = alignment
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = ext.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = usdText,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = valueColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = bsText,
-                style = MaterialTheme.typography.labelSmall,
-                color = ext.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = ext.textSecondary,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = valueText,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -710,12 +558,12 @@ fun TransactionRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(
                         if (isIncome) ext.emeraldSoft
@@ -728,7 +576,7 @@ fun TransactionRowCard(
                     imageVector = categoryIcon(tx.category, isIncome),
                     contentDescription = tx.category,
                     tint = if (isIncome) EmeraldPrimary else if (tx.antExpense) AmberAlert else CoralDanger,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
@@ -773,13 +621,13 @@ fun TransactionRowCard(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "$sign${formatCurrency(tx.frozenUsd, primaryCurrency)} $primaryCurrency",
+                    text = "$sign${formatCurrency(tx.frozenUsd, primaryCurrency)}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = amountColor
                 )
                 Text(
-                    text = "${ExactCurrencyMath.formatBsVe(tx.frozenBs)} · Tasa ${String.format(Locale.US, "%.2f", tx.frozenRate)}",
+                    text = ExactCurrencyMath.formatBsVe(tx.frozenBs),
                     style = MaterialTheme.typography.labelSmall,
                     color = ext.textSecondary
                 )

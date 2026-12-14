@@ -59,11 +59,9 @@ import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
 import com.example.ui.modals.ImpulseSimulatorSheet
 import com.example.ui.modals.IncomeSplitSheet
-import com.example.ui.screens.AuditorScreen
-import com.example.ui.screens.GoalsScreen
+import com.example.ui.screens.AhorroScreen
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.MovementsScreen
-import com.example.ui.screens.PocketsScreen
+import com.example.ui.screens.ResumenScreen
 import com.example.ui.screens.SetupTutorialScreen
 import com.example.ui.screens.WelcomeScreen
 import com.example.ui.theme.EmeraldPrimary
@@ -190,7 +188,6 @@ fun MetaClaraAppShell(
     }
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.INICIO) }
-    var showMovementsScreen by rememberSaveable { mutableStateOf(false) }
     var showCaptureSheet by remember { mutableStateOf(false) }
     var initialCaptureKind by remember { mutableStateOf(TxKind.EXPENSE) }
     var editingTransaction by remember { mutableStateOf<TransactionItem?>(null) }
@@ -201,7 +198,7 @@ fun MetaClaraAppShell(
     var revisitPage by rememberSaveable { mutableIntStateOf(0) }
     val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
 
-    if (currentTab != MainTab.INICIO && !revisitingOnboarding && !showMovementsScreen) {
+    if (currentTab != MainTab.INICIO && !revisitingOnboarding) {
         BackHandler {
             currentTab = MainTab.INICIO
         }
@@ -277,15 +274,10 @@ fun MetaClaraAppShell(
                 )
             },
             bottomBar = {
-                if (loadedData != null && !showMovementsScreen) {
+                if (loadedData != null) {
                     MetaClaraBottomBar(
                         currentTab = currentTab,
-                        onSelectTab = { currentTab = it },
-                        onQuickCaptureClick = {
-                            viewModel.resetCaptureState()
-                            initialCaptureKind = TxKind.EXPENSE
-                            showCaptureSheet = true
-                        }
+                        onSelectTab = { currentTab = it }
                     )
                 }
             }
@@ -348,85 +340,70 @@ fun MetaClaraAppShell(
                             MetaClaraHeader(
                                 displayName = localProfile.displayName.ifBlank { viewModel.ownerDisplayName },
                                 settings = data.settings,
+                                showGreetingAndStreak = currentTab == MainTab.INICIO,
                                 onEditExchangeRate = { showExchangeRateSheet = true },
-                                onToggleTheme = { viewModel.toggleTheme() },
-                                onOpenHelp = {
-                                    revisitPage = 0
-                                    revisitingOnboarding = true
-                                }
+                                onToggleTheme = { viewModel.toggleTheme() }
                             )
 
-                            if (showMovementsScreen) {
-                                MovementsScreen(
+                            when (currentTab) {
+                                MainTab.INICIO -> HomeScreen(
                                     state = data,
-                                    onBack = { showMovementsScreen = false },
+                                    onOpenCapture = {
+                                        viewModel.resetCaptureState()
+                                        initialCaptureKind = TxKind.EXPENSE
+                                        showCaptureSheet = true
+                                    },
+                                    onOpenSimulator = {
+                                        viewModel.resetImpulseState()
+                                        showSimulatorSheet = true
+                                    },
+                                    onOpenSavingsTab = { currentTab = MainTab.AHORRO },
+                                    onOpenAllMovements = { currentTab = MainTab.RESUMEN },
                                     onEditTransaction = { editingTransaction = it },
                                     onDeleteTransaction = { viewModel.deleteTransaction(it) }
                                 )
-                            } else {
-                                when (currentTab) {
-                                    MainTab.INICIO -> HomeScreen(
-                                        state = data,
-                                        onOpenCaptureExpense = {
-                                            viewModel.resetCaptureState()
-                                            initialCaptureKind = TxKind.EXPENSE
-                                            showCaptureSheet = true
-                                        },
-                                        onOpenCaptureIncome = {
-                                            viewModel.resetCaptureState()
-                                            initialCaptureKind = TxKind.INCOME
-                                            showCaptureSheet = true
-                                        },
-                                        onOpenSimulator = {
-                                            viewModel.resetImpulseState()
-                                            showSimulatorSheet = true
-                                        },
-                                        onOpenGoalsTab = { currentTab = MainTab.METAS },
-                                        onOpenAllMovements = { showMovementsScreen = true },
-                                        onEditTransaction = { editingTransaction = it },
-                                        onDeleteTransaction = { viewModel.deleteTransaction(it) }
-                                    )
 
-                                    MainTab.BOLSILLOS -> PocketsScreen(
-                                        state = data,
-                                        onOpenIncomeSplit = { showIncomeSplitSheet = true },
-                                        onCreatePocket = { name, kind, pct, bal, debtor ->
-                                            viewModel.createPocket(name, kind, pct, bal, debtor)
-                                        },
-                                        onSettleReceivable = { viewModel.settleReceivable(it) }
-                                    )
+                                MainTab.AHORRO -> AhorroScreen(
+                                    state = data,
+                                    rewardCelebrationAmount = rewardCelebration,
+                                    onDismissReward = { viewModel.dismissRewardCelebration() },
+                                    onCreateGoal = { title, target, date ->
+                                        viewModel.createGoal(title, target, date)
+                                    },
+                                    onContributeGoal = { goal, amt ->
+                                        viewModel.contributeToGoal(goal, amt)
+                                    },
+                                    onOpenIncomeSplit = { showIncomeSplitSheet = true },
+                                    onCreatePocket = { name, kind, pct, bal, debtor ->
+                                        viewModel.createPocket(name, kind, pct, bal, debtor)
+                                    },
+                                    onSettleReceivable = { viewModel.settleReceivable(it) },
+                                    onOpenSimulator = {
+                                        viewModel.resetImpulseState()
+                                        showSimulatorSheet = true
+                                    },
+                                    onResolveCoolingChallenge = { chal, skipped ->
+                                        viewModel.resolveCoolingChallenge(chal, skipped)
+                                    }
+                                )
 
-                                    MainTab.METAS -> GoalsScreen(
-                                        state = data,
-                                        rewardCelebrationAmount = rewardCelebration,
-                                        onDismissReward = { viewModel.dismissRewardCelebration() },
-                                        onCreateGoal = { title, target, date ->
-                                            viewModel.createGoal(title, target, date)
-                                        },
-                                        onContributeGoal = { goal, amt ->
-                                            viewModel.contributeToGoal(goal, amt)
-                                        },
-                                        onOpenSimulator = {
-                                            viewModel.resetImpulseState()
-                                            showSimulatorSheet = true
-                                        },
-                                        onResolveCoolingChallenge = { chal, skipped ->
-                                            viewModel.resolveCoolingChallenge(chal, skipped)
-                                        }
-                                    )
-
-                                    MainTab.AUDITOR -> AuditorScreen(
-                                        state = data,
-                                        auditState = auditAiState,
-                                        onRunAudit = { viewModel.runWeeklyAudit() },
-                                        onAcceptMicroChallenge = { report ->
-                                            viewModel.acceptWeeklyMicroChallenge(report)
-                                        },
-                                        onShowMessage = { msg ->
-                                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                                        }
-                                    )
-                                }
+                                MainTab.RESUMEN -> ResumenScreen(
+                                    state = data,
+                                    auditState = auditAiState,
+                                    onRunAudit = { viewModel.runWeeklyAudit() },
+                                    onAcceptMicroChallenge = { report ->
+                                        viewModel.acceptWeeklyMicroChallenge(report)
+                                    },
+                                    onEditTransaction = { editingTransaction = it },
+                                    onDeleteTransaction = { viewModel.deleteTransaction(it) },
+                                    onOpenHelp = {
+                                        revisitPage = 0
+                                        revisitingOnboarding = true
+                                    },
+                                    onShowMessage = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                )
                             }
                         }
 
@@ -497,7 +474,7 @@ fun MetaClaraAppShell(
                                 onStartCooling48h = { res, need ->
                                     viewModel.startCoolingChallenge(res, need) {
                                         showSimulatorSheet = false
-                                        currentTab = MainTab.METAS
+                                        currentTab = MainTab.AHORRO
                                     }
                                 },
                                 onDismiss = { showSimulatorSheet = false }

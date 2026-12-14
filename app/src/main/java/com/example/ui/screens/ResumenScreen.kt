@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,23 +18,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,33 +70,88 @@ import com.example.ui.theme.VioletAccent
 import com.example.ui.viewmodel.AuditAiState
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.util.CsvExportHelper
+import com.example.util.ExactCurrencyMath
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
-private enum class CsvFilter(val label: String) {
+enum class ResumenTypeFilter(val label: String) {
     ALL("Todos"),
-    ANT_ONLY("Solo hormiga"),
-    INCOME_ONLY("Solo ingresos")
+    INCOME("Ingresos"),
+    EXPENSE("Egresos")
+}
+
+enum class ResumenPeriodFilter(val label: String) {
+    ALL_TIME("Todo"),
+    TODAY("Hoy"),
+    WEEK("Semana"),
+    MONTH("Este mes")
 }
 
 @Composable
-fun AuditorScreen(
+fun ResumenScreen(
     state: MetaClaraDashboardState,
     auditState: AuditAiState,
     onRunAudit: () -> Unit,
     onAcceptMicroChallenge: (WeeklyAuditReport) -> Unit,
+    onEditTransaction: (TransactionItem) -> Unit,
+    onDeleteTransaction: (TransactionItem) -> Unit,
+    onOpenHelp: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val ext = LocalExtendedColors.current
     val settings = state.settings
-    var selectedCsvFilter by remember { mutableStateOf(CsvFilter.ALL) }
 
-    val filteredForCsv = remember(state.transactions, selectedCsvFilter) {
-        when (selectedCsvFilter) {
-            CsvFilter.ALL -> state.transactions
-            CsvFilter.ANT_ONLY -> state.transactions.filter { it.antExpense }
-            CsvFilter.INCOME_ONLY -> state.transactions.filter { it.kindEnum != TxKind.EXPENSE }
+    var typeFilter by remember { mutableStateOf(ResumenTypeFilter.ALL) }
+    var periodFilter by remember { mutableStateOf(ResumenPeriodFilter.ALL_TIME) }
+
+    val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    val monthPrefix = remember(todayIso) { todayIso.take(7) }
+    val weekStartIso = remember(todayIso) {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance().apply {
+            time = Date()
+            add(Calendar.DAY_OF_YEAR, -6)
         }
+        fmt.format(cal.time)
+    }
+
+    val filteredTransactions = remember(
+        state.transactions,
+        typeFilter,
+        periodFilter,
+        todayIso,
+        weekStartIso,
+        monthPrefix
+    ) {
+        state.transactions.filter { tx ->
+            val matchesType = when (typeFilter) {
+                ResumenTypeFilter.ALL -> true
+                ResumenTypeFilter.INCOME -> tx.kindEnum != TxKind.EXPENSE
+                ResumenTypeFilter.EXPENSE -> tx.kindEnum == TxKind.EXPENSE
+            }
+            val matchesPeriod = when (periodFilter) {
+                ResumenPeriodFilter.ALL_TIME -> true
+                ResumenPeriodFilter.TODAY -> tx.dateIso == todayIso
+                ResumenPeriodFilter.WEEK -> tx.dateIso >= weekStartIso && tx.dateIso <= todayIso
+                ResumenPeriodFilter.MONTH -> tx.dateIso.startsWith(monthPrefix)
+            }
+            matchesType && matchesPeriod
+        }
+    }
+
+    val sumInUsd = remember(filteredTransactions) {
+        ExactCurrencyMath.sumAmounts(filteredTransactions.filter { it.kindEnum != TxKind.EXPENSE }.map { it.frozenUsd })
+    }
+    val sumOutUsd = remember(filteredTransactions) {
+        ExactCurrencyMath.sumAmounts(filteredTransactions.filter { it.kindEnum == TxKind.EXPENSE }.map { it.frozenUsd })
+    }
+    val netUsd = remember(sumInUsd, sumOutUsd) {
+        ExactCurrencyMath.subtract(sumInUsd, sumOutUsd)
     }
 
     Box(
@@ -100,28 +162,31 @@ fun AuditorScreen(
             modifier = Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Gamification Streak & AI Audit Launcher Card
+            // 1. Direct Streak + AI Audit Launcher (No info card)
             item {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, ext.cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
+                    Column(modifier = Modifier.padding(18.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
                                         .background(ext.emeraldSoft),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -129,38 +194,52 @@ fun AuditorScreen(
                                         imageVector = Icons.Rounded.LocalFireDepartment,
                                         contentDescription = null,
                                         tint = EmeraldPrimary,
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "Racha de Ahorro: ${settings.streakDays} días",
-                                        style = MaterialTheme.typography.titleLarge,
+                                        text = "Racha actual: ${settings.streakDays} días",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Sin gastos hormiga ni excesos diarios",
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        text = "Auditoría inteligente de tus últimos 30 días",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = ext.textSecondary
                                     )
                                 }
                             }
+
+                            IconButton(
+                                onClick = onOpenHelp,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("help_onboarding_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                                    contentDescription = "Ver guía inicial",
+                                    tint = ext.textSecondary
+                                )
+                            }
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
                         Button(
                             onClick = onRunAudit,
                             enabled = auditState !is AuditAiState.Loading,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = EmeraldPrimary,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .height(50.dp)
                                 .testTag("run_ai_audit_button")
                         ) {
                             if (auditState is AuditAiState.Loading) {
@@ -170,7 +249,7 @@ fun AuditorScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text("Analizando últimos 30 días...", fontWeight = FontWeight.Bold)
+                                Text("Analizando tus gastos...", fontWeight = FontWeight.Bold)
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.AutoAwesome,
@@ -178,45 +257,20 @@ fun AuditorScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Analizar últimos 30 días", fontWeight = FontWeight.Bold)
+                                Text("Analizar mis gastos con IA", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
             }
 
+            // AI Audit Result (only Error or Success; no Idle info box)
             when (auditState) {
-                is AuditAiState.Idle -> {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, ext.cardBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(18.dp)) {
-                                Text(
-                                    text = "¿Qué descubre el Auditor IA?",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "• Tus 3 principales fugas de dinero (horarios y categorías críticas).\n• Totales exactos con precisión decimal e historial de tasas diarias.\n• 1 micro-reto semanal accionable adaptado a tus hábitos.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = ext.textSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                is AuditAiState.Loading -> Unit
-
+                is AuditAiState.Idle, is AuditAiState.Loading -> Unit
                 is AuditAiState.Error -> {
                     item {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = ext.coralSoft,
                             border = BorderStroke(1.dp, CoralDanger.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth()
@@ -225,12 +279,11 @@ fun AuditorScreen(
                                 text = auditState.message,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = CoralDanger,
-                                modifier = Modifier.padding(16.dp)
+                                modifier = Modifier.padding(14.dp)
                             )
                         }
                     }
                 }
-
                 is AuditAiState.Success -> {
                     val report = auditState.report
                     item {
@@ -243,39 +296,28 @@ fun AuditorScreen(
                 }
             }
 
-            // Export CSV Section
+            // 2. Full Filterable Transaction History + CSV Export
             item {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, ext.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Exportar historial CSV",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "Historial (${filteredTransactions.size})",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CsvFilter.entries.forEach { filter ->
-                                FilterChip(
-                                    selected = selectedCsvFilter == filter,
-                                    onClick = { selectedCsvFilter = filter },
-                                    label = { Text(filter.label) }
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
                         OutlinedButton(
                             onClick = {
-                                if (filteredForCsv.isEmpty()) {
+                                if (filteredTransactions.isEmpty()) {
                                     onShowMessage("No hay movimientos para exportar con este filtro.")
                                 } else {
                                     CsvExportHelper.exportTransactionsCsv(
                                         context = context,
-                                        transactions = filteredForCsv,
+                                        transactions = filteredTransactions,
                                         primaryCurrency = settings.primaryCurrency
                                     ).onSuccess { shareIntent ->
                                         context.startActivity(shareIntent)
@@ -284,22 +326,144 @@ fun AuditorScreen(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, ext.cardBorder),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
                                 .testTag("export_csv_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = EmeraldPrimary
+                                contentDescription = "Exportar CSV",
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Descargar CSV (${filteredForCsv.size} registros)")
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Exportar CSV", color = EmeraldPrimary, fontWeight = FontWeight.SemiBold)
                         }
                     }
+
+                    // Compact summary of filtered movements
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text("Ingresos", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                Text(
+                                    text = "+${formatCurrency(sumInUsd, settings.primaryCurrency)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldPrimary
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Egresos", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                Text(
+                                    text = "-${formatCurrency(sumOutUsd, settings.primaryCurrency)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CoralDanger
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Balance", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                val netSign = if (netUsd >= 0.0) "+" else "-"
+                                Text(
+                                    text = "$netSign${formatCurrency(abs(netUsd), settings.primaryCurrency)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (netUsd >= 0.0) EmeraldPrimary else CoralDanger
+                                )
+                            }
+                        }
+                    }
+
+                    // Type filter chips: Todos | Ingresos | Egresos
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ResumenTypeFilter.entries.forEach { filter ->
+                            FilterChip(
+                                selected = typeFilter == filter,
+                                onClick = { typeFilter = filter },
+                                label = { Text(filter.label) },
+                                modifier = Modifier.testTag("resumen_type_${filter.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    // Period filter chips: Todo | Hoy | Semana | Este mes
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ResumenPeriodFilter.entries.forEach { period ->
+                            FilterChip(
+                                selected = periodFilter == period,
+                                onClick = { periodFilter = period },
+                                label = { Text(period.label) },
+                                modifier = Modifier.testTag("resumen_period_${period.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (filteredTransactions.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ReceiptLong,
+                                contentDescription = null,
+                                tint = ext.textSecondary,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Sin movimientos en este filtro",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Prueba cambiando el tipo o período.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.textSecondary
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(filteredTransactions, key = { it.id }) { tx ->
+                    TransactionRowCard(
+                        tx = tx,
+                        primaryCurrency = settings.primaryCurrency,
+                        onEdit = { onEditTransaction(tx) },
+                        onDelete = { onDeleteTransaction(tx) }
+                    )
                 }
             }
         }
@@ -315,21 +479,20 @@ private fun AuditReportSection(
     val ext = LocalExtendedColors.current
     val chartColors = listOf(EmeraldPrimary, AmberAlert, SkyInfo, CoralDanger, VioletAccent)
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Summary + Donut Chart Card
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, ext.cardBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     text = report.headline,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -338,7 +501,7 @@ private fun AuditReportSection(
                     Column {
                         Text(
                             text = "Gasto 30 días",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = ext.textSecondary
                         )
                         Text(
@@ -350,8 +513,8 @@ private fun AuditReportSection(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "Gastos hormiga (${report.antExpensePercent}%)",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Hormiga (${report.antExpensePercent}%)",
+                            style = MaterialTheme.typography.bodySmall,
                             color = AmberAlert
                         )
                         Text(
@@ -364,7 +527,7 @@ private fun AuditReportSection(
                 }
 
                 if (report.categories.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     CategoryDonutBreakdown(
                         categories = report.categories.take(5),
                         colors = chartColors,
@@ -374,47 +537,48 @@ private fun AuditReportSection(
             }
         }
 
-        // Top 3 Leaks
         if (report.leaks.isNotEmpty()) {
             Text(
-                text = "3 Principales fugas de dinero",
-                style = MaterialTheme.typography.titleLarge,
+                text = "3 principales hallazgos",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground
             )
             report.leaks.take(3).forEach { leak ->
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = ext.amberSoft,
                     border = BorderStroke(1.dp, AmberAlert.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.WarningAmber,
                             contentDescription = null,
                             tint = AmberAlert,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = leak.title,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = leak.detail,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = ext.textSecondary
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = formatCurrency(leak.impactPrimary, primaryCurrency),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = CoralDanger
                         )
@@ -423,44 +587,44 @@ private fun AuditReportSection(
             }
         }
 
-        // Actionable Micro-Challenge
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             color = ext.emeraldSoft,
             border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.6f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Rounded.EmojiEvents,
                         contentDescription = null,
                         tint = EmeraldPrimary,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Micro-reto de la semana",
+                        text = "Micro-reto semanal",
                         style = MaterialTheme.typography.labelLarge,
                         color = EmeraldPrimary
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = report.microChallengeTitle,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = report.microChallengeDescription,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = ext.textSecondary
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Button(
                     onClick = onAcceptMicroChallenge,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = EmeraldPrimary,
                         contentColor = Color.White
@@ -490,8 +654,8 @@ private fun CategoryDonutBreakdown(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Canvas(modifier = Modifier.size(120.dp)) {
-            val strokeWidth = 22.dp.toPx()
+        Canvas(modifier = Modifier.size(110.dp)) {
+            val strokeWidth = 20.dp.toPx()
             var startAngle = -90f
             categories.forEachIndexed { idx, item ->
                 val sweep = ((item.totalPrimary / total) * 360.0).toFloat().coerceAtLeast(4f)
@@ -506,11 +670,11 @@ private fun CategoryDonutBreakdown(
             }
         }
 
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             categories.forEachIndexed { idx, item ->
                 val dotColor = colors[idx % colors.size]
@@ -525,20 +689,20 @@ private fun CategoryDonutBreakdown(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(dotColor)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = item.category,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Text(
                         text = "${formatCurrency(item.totalPrimary, primaryCurrency)} (${item.percentage.toInt()}%)",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = ext.textSecondary
                     )
                 }

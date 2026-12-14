@@ -176,8 +176,8 @@ fun CaptureSheet(
                 ) {
                     Row(modifier = Modifier.padding(4.dp)) {
                         listOf(
-                            Triple(TxKind.EXPENSE, "- Egreso", CoralDanger),
-                            Triple(TxKind.INCOME, "+ Ingreso", EmeraldPrimary)
+                            Triple(TxKind.EXPENSE, "Gasto", CoralDanger),
+                            Triple(TxKind.INCOME, "Ingreso", EmeraldPrimary)
                         ).forEach { (kind, label, color) ->
                             val selected = selectedKind == kind
                             Box(
@@ -725,7 +725,7 @@ private fun ConfirmExtractedItemsSection(
                 ) {
                     // Quick - Egreso | + Ingreso switch per item
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(TxKind.EXPENSE to "- Egreso", TxKind.INCOME to "+ Ingreso").forEach { (k, lbl) ->
+                        listOf(TxKind.EXPENSE to "Gasto", TxKind.INCOME to "Ingreso").forEach { (k, lbl) ->
                             val selected = (k == TxKind.INCOME) == isIncome
                             FilterChip(
                                 selected = selected,
