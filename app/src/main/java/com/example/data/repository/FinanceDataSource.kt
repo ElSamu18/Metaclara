@@ -54,7 +54,8 @@ interface FinanceDataSource {
         title: String,
         dateIso: String,
         hourOfDay: Long,
-        allocations: List<Pair<Pocket, Double>>
+        allocations: List<Pair<Pocket, Double>>,
+        category: String = "Trabajo/Ventas"
     ): Result<Unit>
 
     suspend fun addPocket(userId: String, pocket: Pocket): Result<Unit>
@@ -80,6 +81,14 @@ interface FinanceDataSource {
         challenge: Challenge,
         newStatus: ChallengeStatus,
         primaryGoal: Goal?
+    ): Result<Unit>
+
+    suspend fun editTransaction(
+        userId: String,
+        oldTx: TransactionItem,
+        newTx: TransactionItem,
+        oldPocket: Pocket?,
+        newPocket: Pocket
     ): Result<Unit>
 
     suspend fun deleteTransaction(userId: String, tx: TransactionItem, pocket: Pocket?): Result<Unit>

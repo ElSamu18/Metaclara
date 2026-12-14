@@ -18,12 +18,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +63,7 @@ fun MetaClaraHeader(
     settings: UserSettings,
     onEditExchangeRate: () -> Unit,
     onToggleTheme: () -> Unit,
-    onSignOutOrSwitchAccount: () -> Unit,
+    onOpenHelp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
@@ -150,12 +150,14 @@ fun MetaClaraHeader(
                 }
 
                 IconButton(
-                    onClick = onSignOutOrSwitchAccount,
-                    modifier = Modifier.testTag("account_action_button")
+                    onClick = onOpenHelp,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("help_onboarding_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Logout,
-                        contentDescription = "Cerrar sesión",
+                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                        contentDescription = "Ver bienvenida y tutorial",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

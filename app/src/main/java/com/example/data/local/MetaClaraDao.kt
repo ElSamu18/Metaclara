@@ -160,6 +160,52 @@ interface MetaClaraDao {
     }
 
     @Transaction
+    suspend fun editTransactionAndAdjustPockets(
+        updatedTx: TransactionEntity,
+        oldPocketId: String?,
+        revertOldDelta: Double,
+        newPocketId: String,
+        applyNewDelta: Double
+    ) {
+        val now = System.currentTimeMillis()
+        insertTransaction(updatedTx)
+        if (oldPocketId != null && oldPocketId == newPocketId) {
+            val netDelta = revertOldDelta + applyNewDelta
+            if (netDelta != 0.0) {
+                getPocketById(newPocketId)?.let { p ->
+                    upsertPocket(
+                        p.copy(
+                            balancePrimary = p.balancePrimary + netDelta,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
+        } else {
+            if (oldPocketId != null && revertOldDelta != 0.0) {
+                getPocketById(oldPocketId)?.let { p ->
+                    upsertPocket(
+                        p.copy(
+                            balancePrimary = p.balancePrimary + revertOldDelta,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
+            if (applyNewDelta != 0.0) {
+                getPocketById(newPocketId)?.let { p ->
+                    upsertPocket(
+                        p.copy(
+                            balancePrimary = p.balancePrimary + applyNewDelta,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    @Transaction
     suspend fun resolveChallengeAndContributeGoal(
         challengeId: String,
         newStatus: String,

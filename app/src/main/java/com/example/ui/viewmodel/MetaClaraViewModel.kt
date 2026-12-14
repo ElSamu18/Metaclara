@@ -306,15 +306,81 @@ class MetaClaraViewModel(
         }
     }
 
+    fun applyOnboardingUpdate(
+        primaryCurrency: String,
+        exchangeRate: Double,
+        dailyLimit: Double,
+        goalTitle: String,
+        goalTarget: Double
+    ) {
+        val snap = currentSnapshot()
+        val current = snap.settings
+        val today = todayIso()
+        val safeRate = ExactCurrencyMath.roundRate(exchangeRate)
+        val cleanCurr = primaryCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
+        val cleanLimit = ExactCurrencyMath.roundMoney(dailyLimit.coerceAtLeast(1.0))
+        val cleanGoalTitle = goalTitle.trim().ifBlank { "Fondo de emergencia" }
+        val cleanGoalTarget = ExactCurrencyMath.roundMoney(goalTarget.coerceAtLeast(1.0))
+
+        viewModelScope.launch {
+            repository.updateSettings(
+                userId = currentUserId,
+                primaryCurrency = cleanCurr,
+                secondaryCurrency = "VES",
+                exchangeRate = safeRate,
+                lastRateDate = today,
+                dailyLimitPrimary = cleanLimit,
+                darkTheme = current.darkTheme,
+                streakDays = current.streakDays,
+                lastStreakDate = current.lastStreakDate
+            ).onSuccess {
+                repository.recordDailyRate(currentUserId, today, safeRate)
+            }
+
+            val primaryGoal = snap.primaryGoal
+            if (primaryGoal != null) {
+                repository.addGoal(
+                    currentUserId,
+                    primaryGoal.copy(
+                        title = cleanGoalTitle,
+                        targetPrimary = cleanGoalTarget,
+                        completed = primaryGoal.savedPrimary >= cleanGoalTarget,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                repository.addGoal(
+                    currentUserId,
+                    Goal(
+                        userId = currentUserId,
+                        title = cleanGoalTitle,
+                        targetPrimary = cleanGoalTarget,
+                        savedPrimary = 0.0,
+                        targetDateIso = "2027-06-01",
+                        primaryGoal = true,
+                        completed = false
+                    )
+                )
+            }
+            _events.tryEmit("Configuración actualizada")
+        }
+    }
+
     // --- Local Multimodal Capture ---
 
-    fun analyzeNaturalText(text: String) {
+    fun analyzeNaturalText(text: String, preferredKind: TxKind? = null) {
         if (text.isBlank()) return
         val snap = currentSnapshot()
         viewModelScope.launch {
             _captureAiState.value = CaptureAiState.Loading("Analizando texto...")
             try {
-                val items = financeEngine.parseNaturalText(text, snap.settings, todayIso(), snap.rateHistory)
+                val items = financeEngine.parseNaturalText(
+                    textInput = text,
+                    settings = snap.settings,
+                    todayIso = todayIso(),
+                    rateHistory = snap.rateHistory,
+                    preferredKind = preferredKind
+                )
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.TEXT_AI)
             } catch (e: CancellationException) {
                 throw e
@@ -327,13 +393,19 @@ class MetaClaraViewModel(
         }
     }
 
-    fun analyzeVoiceText(spokenText: String) {
+    fun analyzeVoiceText(spokenText: String, preferredKind: TxKind? = null) {
         if (spokenText.isBlank()) return
         val snap = currentSnapshot()
         viewModelScope.launch {
             _captureAiState.value = CaptureAiState.Loading("Extrayendo nota de voz...")
             try {
-                val items = financeEngine.parseNaturalText(spokenText, snap.settings, todayIso(), snap.rateHistory)
+                val items = financeEngine.parseNaturalText(
+                    textInput = spokenText,
+                    settings = snap.settings,
+                    todayIso = todayIso(),
+                    rateHistory = snap.rateHistory,
+                    preferredKind = preferredKind
+                )
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.VOICE_AI)
             } catch (e: CancellationException) {
                 throw e
@@ -346,12 +418,18 @@ class MetaClaraViewModel(
         }
     }
 
-    fun analyzeReceiptImage(bitmap: Bitmap) {
+    fun analyzeReceiptImage(bitmap: Bitmap, preferredKind: TxKind? = null) {
         val snap = currentSnapshot()
         viewModelScope.launch {
             _captureAiState.value = CaptureAiState.Loading("Escaneando comprobante en el dispositivo...")
             try {
-                val items = financeEngine.parseReceiptOrTransferImage(bitmap, snap.settings, todayIso(), snap.rateHistory)
+                val items = financeEngine.parseReceiptOrTransferImage(
+                    bitmap = bitmap,
+                    settings = snap.settings,
+                    todayIso = todayIso(),
+                    rateHistory = snap.rateHistory,
+                    preferredKind = preferredKind
+                )
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.OCR_AI)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "OCR timed out", e)
@@ -379,15 +457,13 @@ class MetaClaraViewModel(
             editedItems.forEach { (item, pocket) ->
                 if (item.isAntExpense && item.kind == TxKind.EXPENSE) anyAnt = true
                 val appliedRate = snap.resolveRateForDate(item.dateIso)
-                val frozenUsd = ExactCurrencyMath.roundMoney(item.convertedAmountPrimary).coerceAtLeast(0.01)
-                val isSecondaryOrig = item.currency.equals(snap.settings.secondaryCurrency, ignoreCase = true) ||
-                    item.currency.equals("VES", ignoreCase = true) ||
-                    item.currency.equals("BS", ignoreCase = true)
-                val frozenBs = if (isSecondaryOrig) {
-                    ExactCurrencyMath.roundMoney(item.amount)
-                } else {
-                    ExactCurrencyMath.convertUsdToBs(frozenUsd, appliedRate)
-                }
+                val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
+                    rawAmount = item.amount.coerceAtLeast(0.01),
+                    monedaDetectada = item.monedaDetectada,
+                    tasaDelDia = appliedRate
+                )
+                val frozenUsd = calc.montoUsd.coerceAtLeast(0.01)
+                val frozenBs = calc.montoBs
                 val tx = TransactionItem(
                     userId = currentUserId,
                     title = item.title,
@@ -395,10 +471,10 @@ class MetaClaraViewModel(
                     amountPrimary = frozenUsd,
                     montoUsd = frozenUsd,
                     montoBs = frozenBs,
-                    tasaAplicada = appliedRate,
+                    tasaAplicada = calc.tasaAplicada,
                     originalAmount = ExactCurrencyMath.roundMoney(item.amount),
-                    originalCurrency = item.currency,
-                    exchangeRateUsed = appliedRate,
+                    originalCurrency = if (calc.monedaDetectada == "VES") snap.settings.secondaryCurrency else item.currency,
+                    exchangeRateUsed = calc.tasaAplicada,
                     category = item.category,
                     pocketId = pocket.id,
                     pocketName = pocket.name,
@@ -487,6 +563,59 @@ class MetaClaraViewModel(
         }
     }
 
+    fun editTransaction(
+        oldTx: TransactionItem,
+        newTitle: String,
+        newRawAmount: Double,
+        newMoneda: String,
+        newKind: TxKind,
+        newCategory: String,
+        newPocket: Pocket,
+        isAntExpense: Boolean,
+        newDateIso: String,
+        onComplete: () -> Unit
+    ) {
+        val snap = currentSnapshot()
+        val effectiveDate = newDateIso.ifBlank { oldTx.dateIso }
+        val appliedRate = if (effectiveDate == oldTx.dateIso && oldTx.frozenRate > 0.0) {
+            oldTx.frozenRate
+        } else {
+            snap.resolveRateForDate(effectiveDate)
+        }
+        val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
+            rawAmount = newRawAmount.coerceAtLeast(0.01),
+            monedaDetectada = newMoneda,
+            tasaDelDia = appliedRate
+        )
+        val oldPocket = snap.pockets.firstOrNull { it.id == oldTx.pocketId }
+        val updatedTx = oldTx.copy(
+            title = newTitle.trim().ifBlank { oldTx.title },
+            kind = newKind.name,
+            amountPrimary = calc.montoUsd,
+            montoUsd = calc.montoUsd,
+            montoBs = calc.montoBs,
+            tasaAplicada = calc.tasaAplicada,
+            originalAmount = ExactCurrencyMath.roundMoney(newRawAmount.coerceAtLeast(0.01)),
+            originalCurrency = if (calc.monedaDetectada == "VES") snap.settings.secondaryCurrency else snap.settings.primaryCurrency,
+            exchangeRateUsed = calc.tasaAplicada,
+            category = newCategory,
+            pocketId = newPocket.id,
+            pocketName = newPocket.name,
+            antExpense = if (newKind == TxKind.EXPENSE) isAntExpense else false,
+            dateIso = effectiveDate
+        )
+        viewModelScope.launch {
+            repository.editTransaction(currentUserId, oldTx, updatedTx, oldPocket, newPocket)
+                .onSuccess {
+                    _events.tryEmit("Movimiento actualizado y saldos recalculados")
+                    onComplete()
+                }
+                .onFailure {
+                    _events.tryEmit(it.localizedMessage ?: "No se pudo editar el movimiento")
+                }
+        }
+    }
+
     fun deleteTransaction(tx: TransactionItem) {
         val snap = currentSnapshot()
         val pocket = snap.pockets.firstOrNull { it.id == tx.pocketId }
@@ -505,6 +634,7 @@ class MetaClaraViewModel(
         currency: String,
         pocketPercentages: Map<String, Int>,
         dateIso: String = todayIso(),
+        category: String = "Trabajo/Ventas",
         onComplete: () -> Unit
     ) {
         val snap = currentSnapshot()
@@ -540,7 +670,8 @@ class MetaClaraViewModel(
                 title = title.ifBlank { "Ingreso" },
                 dateIso = effectiveDate,
                 hourOfDay = currentHour(),
-                allocations = allocations
+                allocations = allocations,
+                category = category
             ).onSuccess {
                 _events.tryEmit("Ingreso repartido (tasa ${String.format(Locale.US, "%.2f", safeRate)} Bs.)")
                 onComplete()

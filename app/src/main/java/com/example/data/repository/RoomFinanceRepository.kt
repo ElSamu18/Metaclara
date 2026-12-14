@@ -235,7 +235,8 @@ class RoomFinanceRepository(
         title: String,
         dateIso: String,
         hourOfDay: Long,
-        allocations: List<Pair<Pocket, Double>>
+        allocations: List<Pair<Pocket, Double>>,
+        category: String
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
         val safeRate = ExactCurrencyMath.roundRate(exchangeRateUsed)
@@ -256,7 +257,7 @@ class RoomFinanceRepository(
                 originalAmount = shareOrig,
                 originalCurrency = originalCurrency,
                 exchangeRateUsed = safeRate,
-                category = "Ingreso",
+                category = category.ifBlank { "Trabajo/Ventas" },
                 pocketId = pocket.id,
                 pocketName = pocket.name,
                 antExpense = false,
@@ -382,6 +383,50 @@ class RoomFinanceRepository(
             newStatus = newStatus.name,
             goalId = primaryGoal?.id,
             contributionAmount = contribution
+        )
+    }
+
+    override suspend fun editTransaction(
+        userId: String,
+        oldTx: TransactionItem,
+        newTx: TransactionItem,
+        oldPocket: Pocket?,
+        newPocket: Pocket
+    ): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        val oldAmount = oldTx.frozenUsd
+        val revertOldDelta = if (oldPocket != null) {
+            when (oldTx.kindEnum) {
+                TxKind.EXPENSE -> if (oldPocket.kindEnum == PocketKind.RECEIVABLE) -oldAmount else oldAmount
+                TxKind.INCOME, TxKind.REPAYMENT -> -oldAmount
+            }
+        } else 0.0
+
+        val newAmount = newTx.frozenUsd
+        val applyNewDelta = when (newTx.kindEnum) {
+            TxKind.EXPENSE -> if (newPocket.kindEnum == PocketKind.RECEIVABLE) newAmount else -newAmount
+            TxKind.INCOME, TxKind.REPAYMENT -> newAmount
+        }
+
+        val stored = newTx.copy(
+            id = oldTx.id,
+            userId = userId,
+            amountPrimary = newAmount,
+            montoUsd = newAmount,
+            montoBs = newTx.frozenBs,
+            tasaAplicada = newTx.frozenRate,
+            exchangeRateUsed = newTx.frozenRate,
+            pocketId = newPocket.id,
+            pocketName = newPocket.name,
+            createdAtMillis = oldTx.createdAtMillis,
+            updatedAtMillis = now
+        )
+        dao.editTransactionAndAdjustPockets(
+            updatedTx = stored.toEntity(),
+            oldPocketId = oldPocket?.id,
+            revertOldDelta = revertOldDelta,
+            newPocketId = newPocket.id,
+            applyNewDelta = applyNewDelta
         )
     }
 

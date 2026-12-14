@@ -63,6 +63,12 @@ object ExactCurrencyMath {
         return acc.setScale(MONEY_SCALE, RoundingMode.HALF_UP).toDouble()
     }
 
+    fun subtract(a: Double, b: Double): Double =
+        BigDecimal.valueOf(a)
+            .subtract(BigDecimal.valueOf(b))
+            .setScale(MONEY_SCALE, RoundingMode.HALF_UP)
+            .toDouble()
+
     /**
      * Resolves frozen (montoUsd, montoBs, tasaAplicada) for a transaction on its creation date.
      */
@@ -88,4 +94,58 @@ object ExactCurrencyMath {
             Triple(usd, bs, safeRate)
         }
     }
+
+    data class DetectedCurrencyAmounts(
+        val monedaDetectada: String,
+        val montoBs: Double,
+        val montoUsd: Double,
+        val tasaAplicada: Double
+    )
+
+    /**
+     * Strict formula based on monedaDetectada ("VES" or "USD"):
+     * - VES: rawAmount is montoBs -> montoUsd = montoBs / tasaDelDia (never multiply!)
+     * - USD: rawAmount is montoUsd -> montoBs = montoUsd * tasaDelDia
+     */
+    fun calculateFromDetectedCurrency(
+        rawAmount: Double,
+        monedaDetectada: String,
+        tasaDelDia: Double
+    ): DetectedCurrencyAmounts {
+        val safeRate = roundRate(tasaDelDia)
+        val safeAmount = roundMoney(rawAmount.coerceAtLeast(0.0))
+        val isVes = monedaDetectada.equals("VES", ignoreCase = true) ||
+            monedaDetectada.equals("BS", ignoreCase = true)
+        return if (isVes) {
+            val montoBs = safeAmount
+            val montoUsd = if (montoBs > 0.0) convertBsToUsd(montoBs, safeRate).coerceAtLeast(0.01) else 0.0
+            DetectedCurrencyAmounts(
+                monedaDetectada = "VES",
+                montoBs = montoBs,
+                montoUsd = montoUsd,
+                tasaAplicada = safeRate
+            )
+        } else {
+            val montoUsd = safeAmount
+            val montoBs = if (montoUsd > 0.0) convertUsdToBs(montoUsd, safeRate) else 0.0
+            DetectedCurrencyAmounts(
+                monedaDetectada = "USD",
+                montoBs = montoBs,
+                montoUsd = montoUsd,
+                tasaAplicada = safeRate
+            )
+        }
+    }
+
+    fun formatBsVe(amount: Double): String {
+        val symbols = java.text.DecimalFormatSymbols(java.util.Locale("es", "VE")).apply {
+            groupingSeparator = '.'
+            decimalSeparator = ','
+        }
+        val df = java.text.DecimalFormat("#,##0.00", symbols)
+        return "Bs. ${df.format(roundMoney(amount))}"
+    }
+
+    fun formatUsd(amount: Double): String =
+        java.lang.String.format(java.util.Locale.US, "$%,.2f USD", roundMoney(amount))
 }

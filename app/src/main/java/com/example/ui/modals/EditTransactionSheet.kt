@@ -1,0 +1,380 @@
+package com.example.ui.modals
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.model.Pocket
+import com.example.data.model.PocketKind
+import com.example.data.model.TransactionItem
+import com.example.data.model.TxKind
+import com.example.data.model.UserSettings
+import com.example.ui.theme.CoralDanger
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.LocalExtendedColors
+import com.example.util.ExactCurrencyMath
+import java.util.Locale
+
+private val EXPENSE_CATEGORIES = listOf(
+    "Comida", "Transporte", "Servicios", "Salud", "Compras", "Gustos/Hormiga", "Otros"
+)
+
+private val INCOME_CATEGORIES = listOf(
+    "Trabajo/Ventas", "Pago recibido", "Ahorro extra", "Otros"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditTransactionSheet(
+    tx: TransactionItem,
+    settings: UserSettings,
+    pockets: List<Pocket>,
+    resolveRateForDate: (String) -> Double,
+    onSaveEdit: (
+        oldTx: TransactionItem,
+        newTitle: String,
+        newRawAmount: Double,
+        newMoneda: String,
+        newKind: TxKind,
+        newCategory: String,
+        newPocket: Pocket,
+        isAntExpense: Boolean,
+        newDateIso: String
+    ) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = LocalExtendedColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val initialIsVes = tx.originalCurrency.equals("VES", ignoreCase = true) ||
+        tx.originalCurrency.equals("BS", ignoreCase = true) ||
+        tx.originalCurrency.equals(settings.secondaryCurrency, ignoreCase = true)
+    val initialAmount = if (initialIsVes) tx.frozenBs else tx.frozenUsd
+
+    var title by remember(tx.id) { mutableStateOf(tx.title) }
+    var selectedKind by remember(tx.id) {
+        mutableStateOf(if (tx.kindEnum == TxKind.EXPENSE) TxKind.EXPENSE else TxKind.INCOME)
+    }
+    var isVes by remember(tx.id) { mutableStateOf(initialIsVes) }
+    var amountText by remember(tx.id) {
+        mutableStateOf(String.format(Locale.US, "%.2f", initialAmount))
+    }
+    var category by remember(tx.id) { mutableStateOf(tx.category) }
+    var isAnt by remember(tx.id) { mutableStateOf(tx.antExpense) }
+    var selectedPocket by remember(tx.id, pockets) {
+        mutableStateOf(
+            pockets.firstOrNull { it.id == tx.pocketId }
+                ?: pockets.firstOrNull { it.kindEnum == PocketKind.FREE }
+                ?: pockets.firstOrNull()
+        )
+    }
+
+    val categories = if (selectedKind == TxKind.EXPENSE) EXPENSE_CATEGORIES else INCOME_CATEGORIES
+    val effectiveCategory = if (category in categories) category else categories.first()
+    val accent = if (selectedKind == TxKind.INCOME) EmeraldPrimary else CoralDanger
+
+    val parsedAmount = parseEditDecimal(amountText) ?: 0.0
+    val appliedRate = if (tx.frozenRate > 0.0) tx.frozenRate else resolveRateForDate(tx.dateIso)
+    val liveCalc = ExactCurrencyMath.calculateFromDetectedCurrency(
+        rawAmount = parsedAmount,
+        monedaDetectada = if (isVes) "VES" else "USD",
+        tasaDelDia = appliedRate
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Editar movimiento",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            // - Egreso | + Ingreso top toggle
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ext.surfaceElevated,
+                border = BorderStroke(1.dp, ext.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.padding(4.dp)) {
+                    listOf(
+                        TxKind.EXPENSE to "- Egreso" to CoralDanger,
+                        TxKind.INCOME to "+ Ingreso" to EmeraldPrimary
+                    ).forEach { (kindPair, pillColor) ->
+                        val (kind, label) = kindPair
+                        val active = selectedKind == kind
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (active) pillColor else Color.Transparent)
+                                .clickable {
+                                    selectedKind = kind
+                                    category = if (kind == TxKind.EXPENSE) EXPENSE_CATEGORIES.first() else INCOME_CATEGORIES.first()
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) Color.White else ext.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Descripción") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_tx_title_input")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("Monto (${if (isVes) "Bs." else "USD"})") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("edit_tx_amount_input")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ext.surfaceElevated,
+                    border = BorderStroke(1.dp, ext.cardBorder)
+                ) {
+                    Row(modifier = Modifier.padding(3.dp)) {
+                        listOf(true to "Bs.", false to "USD").forEach { (vesFlag, label) ->
+                            val selected = isVes == vesFlag
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(if (selected) accent else Color.Transparent)
+                                    .clickable { isVes = vesFlag }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else ext.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (parsedAmount > 0.0) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = accent.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isVes) {
+                                "${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)} → ${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)} (Tasa ${String.format(Locale.US, "%.2f", appliedRate)})"
+                            } else {
+                                "${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)} (Tasa ${String.format(Locale.US, "%.2f", appliedRate)})"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Categoría",
+                style = MaterialTheme.typography.labelLarge,
+                color = ext.textSecondary
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                categories.forEach { cat ->
+                    FilterChip(
+                        selected = effectiveCategory == cat,
+                        onClick = { category = cat },
+                        label = { Text(cat) }
+                    )
+                }
+            }
+
+            if (pockets.isNotEmpty()) {
+                Text(
+                    text = "Bolsillo",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ext.textSecondary
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pockets.forEach { p ->
+                        FilterChip(
+                            selected = selectedPocket?.id == p.id,
+                            onClick = { selectedPocket = p },
+                            label = { Text(p.name) }
+                        )
+                    }
+                }
+            }
+
+            if (selectedKind == TxKind.EXPENSE) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("¿Es un gasto hormiga?", style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = isAnt, onCheckedChange = { isAnt = it })
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(50.dp)
+                        .minimumInteractiveComponentSize()
+                ) {
+                    Text("Cancelar")
+                }
+                Button(
+                    onClick = {
+                        val pocket = selectedPocket
+                        if (title.isNotBlank() && parsedAmount > 0.0 && pocket != null) {
+                            onSaveEdit(
+                                tx,
+                                title.trim(),
+                                parsedAmount,
+                                if (isVes) "VES" else "USD",
+                                selectedKind,
+                                effectiveCategory,
+                                pocket,
+                                isAnt,
+                                tx.dateIso
+                            )
+                        }
+                    },
+                    enabled = title.isNotBlank() && parsedAmount > 0.0 && selectedPocket != null,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("edit_tx_save_button")
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Guardar cambios", fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+private fun parseEditDecimal(raw: String): Double? {
+    val clean = raw.trim().replace(" ", "")
+    if (clean.isEmpty()) return null
+    val normalized = when {
+        clean.contains(',') && clean.contains('.') -> {
+            if (clean.lastIndexOf(',') > clean.lastIndexOf('.')) clean.replace(".", "").replace(',', '.')
+            else clean.replace(",", "")
+        }
+        clean.contains(',') -> clean.replace(',', '.')
+        else -> clean
+    }
+    return normalized.toDoubleOrNull()
+}

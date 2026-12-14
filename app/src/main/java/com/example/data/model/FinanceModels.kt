@@ -45,12 +45,9 @@ inline fun <reified T : Enum<T>> safeEnumValue(raw: String, default: T): T =
     enumValues<T>().firstOrNull { it.name == raw } ?: default
 
 data class LocalProfile(
-    val hasCompletedTutorial: Boolean = false,
-    val isRegistered: Boolean = false,
-    val isSignedIn: Boolean = false,
+    val onboardingCompletado: Boolean = false,
     val profileId: String = "local_user",
     val displayName: String = "",
-    val email: String = "",
     val preferredPrimaryCurrency: String = "USD",
     val initialExchangeRate: Double = 48.50,
     val initialDailyLimit: Double = 40.0,
@@ -196,7 +193,11 @@ data class ParsedCaptureItem(
     val isAntExpense: Boolean,
     val merchantRef: String?,
     val dateIso: String,
-    val kind: TxKind = TxKind.EXPENSE
+    val kind: TxKind = TxKind.EXPENSE,
+    val monedaDetectada: String = if (currency.equals("VES", ignoreCase = true)) "VES" else "USD",
+    val montoBs: Double = 0.0,
+    val montoUsd: Double = convertedAmountPrimary,
+    val tasaAplicada: Double = 1.0
 )
 
 data class ImpulseAnalysisResult(

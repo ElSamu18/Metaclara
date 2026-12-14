@@ -41,43 +41,57 @@ class LocalFinanceEngine {
         textInput: String,
         settings: UserSettings,
         todayIso: String,
-        rateHistory: List<DailyRate> = emptyList()
+        rateHistory: List<DailyRate> = emptyList(),
+        preferredKind: TxKind? = null
     ): List<ParsedCaptureItem> {
         val clauses = splitClauses(textInput)
         val parsed = clauses.mapNotNull { clause ->
-            parseSingleClause(clause, settings, todayIso, rateHistory)
+            parseSingleClause(clause, settings, todayIso, rateHistory, preferredKind)
         }
         if (parsed.isNotEmpty()) return parsed
 
         // Fallback if user entered a short phrase without clear connectors
-        val fallbackAmount = extractFirstNumber(textInput)
+        val monedaDetectada = detectMonedaDetectada(textInput, isReceiptOrTransfer = false)
+        val fallbackAmount = extractFirstNumber(textInput, preferVenezuelanFormat = monedaDetectada == "VES")
         if (fallbackAmount != null && fallbackAmount > 0.0) {
             val dateIso = extractDateIso(textInput, todayIso) ?: todayIso
             val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
-            val currency = detectCurrency(textInput, settings)
-            val converted = convertToPrimary(fallbackAmount, currency, settings, appliedRate)
-            val kind = detectTxKind(textInput)
-            val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(textInput)
-            val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(textInput, category, converted)
+            val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
+                rawAmount = fallbackAmount,
+                monedaDetectada = monedaDetectada,
+                tasaDelDia = appliedRate
+            )
+            val displayCurrency = if (calc.monedaDetectada == "VES") {
+                settings.secondaryCurrency
+            } else {
+                if (textInput.lowercase().contains("usdt")) "USDT" else "USD"
+            }
+            val kind = detectTxKind(textInput, preferredKind)
+            val category = detectCategory(textInput, kind)
+            val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(textInput, category, calc.montoUsd)
             val pocket = suggestPocket(kind, textInput, category)
             return listOf(
                 ParsedCaptureItem(
                     title = cleanTitle(textInput, category),
                     amount = round2(fallbackAmount),
-                    currency = currency,
-                    convertedAmountPrimary = converted,
+                    currency = displayCurrency,
+                    convertedAmountPrimary = calc.montoUsd,
                     category = category,
                     pocketKindSuggestion = pocket,
                     isAntExpense = isAnt,
                     merchantRef = null,
                     dateIso = dateIso,
-                    kind = kind
+                    kind = kind,
+                    monedaDetectada = calc.monedaDetectada,
+                    montoBs = calc.montoBs,
+                    montoUsd = calc.montoUsd,
+                    tasaAplicada = calc.tasaAplicada
                 )
             )
         }
 
         throw IllegalArgumentException(
-            "No encontramos un monto válido. Ejemplo: \"Gasté 8.50 en almuerzo y 2 en café\"."
+            "No encontramos un monto válido. Ejemplo: \"Gasté \$8.50 en almuerzo y 1.500 Bs en café\"."
         )
     }
 
@@ -85,44 +99,68 @@ class LocalFinanceEngine {
         bitmap: Bitmap,
         settings: UserSettings,
         todayIso: String,
-        rateHistory: List<DailyRate> = emptyList()
+        rateHistory: List<DailyRate> = emptyList(),
+        preferredKind: TxKind? = null
     ): List<ParsedCaptureItem> {
         val text = recognizeText(bitmap)
         val rawText = text.text.trim()
         if (rawText.isBlank()) {
             throw IllegalStateException("No se detectó texto legible en la imagen. Intenta con más luz o usa Texto.")
         }
+        return parseReceiptTextLines(rawText, settings, todayIso, rateHistory, preferredKind)
+    }
 
-        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val currency = detectCurrency(rawText, settings)
-        val amount = extractReceiptAmount(lines)
+    internal fun parseReceiptTextLines(
+        rawText: String,
+        settings: UserSettings,
+        todayIso: String,
+        rateHistory: List<DailyRate> = emptyList(),
+        preferredKind: TxKind? = null
+    ): List<ParsedCaptureItem> {
+        val lines = rawText.lines().map { normalizeOcrNumberSpacing(it.trim()) }.filter { it.isNotEmpty() }
+        val (amount, monedaDetectada) = extractReceiptAmountAndCurrency(lines, rawText)
             ?: throw IllegalStateException("Leímos el texto pero no encontramos el monto total. Usa Texto o Manual.")
+
         val dateIso = extractDateIso(rawText, todayIso) ?: todayIso
         val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
+        val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
+            rawAmount = amount,
+            monedaDetectada = monedaDetectada,
+            tasaDelDia = appliedRate
+        )
+        val displayCurrency = if (calc.monedaDetectada == "VES") {
+            settings.secondaryCurrency
+        } else {
+            if (rawText.lowercase().contains("usdt")) "USDT" else "USD"
+        }
         val ref = extractReference(lines)
         val merchant = extractMerchantTitle(lines)
-        val kind = if (rawText.lowercase().contains("recibido") || rawText.lowercase().contains("abono")) {
-            TxKind.INCOME
-        } else {
-            TxKind.EXPENSE
+        val lowerRaw = normalizeAccents(rawText.lowercase())
+        val kind = when {
+            preferredKind != null -> preferredKind
+            listOf("recibido", "abono", "transferencia recibida", "pago recibido", "deposito").any { it in lowerRaw } -> TxKind.INCOME
+            else -> TxKind.EXPENSE
         }
-        val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(rawText)
-        val converted = convertToPrimary(amount, currency, settings, appliedRate)
-        val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(rawText, category, converted)
+        val category = detectCategory(rawText, kind)
+        val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(rawText, category, calc.montoUsd)
         val pocket = suggestPocket(kind, rawText, category)
 
         return listOf(
             ParsedCaptureItem(
                 title = merchant,
                 amount = round2(amount),
-                currency = currency,
-                convertedAmountPrimary = converted,
+                currency = displayCurrency,
+                convertedAmountPrimary = calc.montoUsd,
                 category = category,
                 pocketKindSuggestion = pocket,
                 isAntExpense = isAnt,
                 merchantRef = ref,
                 dateIso = dateIso,
-                kind = kind
+                kind = kind,
+                monedaDetectada = calc.monedaDetectada,
+                montoBs = calc.montoBs,
+                montoUsd = calc.montoUsd,
+                tasaAplicada = calc.tasaAplicada
             )
         )
     }
@@ -136,16 +174,12 @@ class LocalFinanceEngine {
         if (rawText.isBlank()) {
             throw IllegalStateException("No pudimos leer la etiqueta. Escribe el nombre y precio manualmente.")
         }
-        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val lower = rawText.lowercase()
-        val currency = when {
-            lower.contains("bs") || lower.contains("ves") || lower.contains("bolívar") -> "VES"
-            lower.contains("usdt") -> "USDT"
-            lower.contains("$") || lower.contains("usd") -> "USD"
-            else -> defaultCurrency
-        }
-        val price = extractReceiptAmount(lines)
+        val lines = rawText.lines().map { normalizeOcrNumberSpacing(it.trim()) }.filter { it.isNotEmpty() }
+        val extraction = extractReceiptAmountAndCurrency(lines, rawText)
             ?: throw IllegalStateException("No encontramos un precio claro en la foto.")
+        val currency = if (extraction.second == "VES") "VES" else {
+            if (rawText.lowercase().contains("usdt")) "USDT" else "USD"
+        }
         val productName = lines.firstOrNull { line ->
             line.any { it.isLetter() } &&
                 !line.lowercase().contains("total") &&
@@ -153,7 +187,7 @@ class LocalFinanceEngine {
                 !line.lowercase().contains("iva")
         }?.take(48) ?: "Artículo"
 
-        return Triple(productName, round2(price), currency)
+        return Triple(productName, round2(extraction.first), currency)
     }
 
     fun simulateImpulsePurchase(
@@ -384,113 +418,207 @@ class LocalFinanceEngine {
         clause: String,
         settings: UserSettings,
         todayIso: String,
-        rateHistory: List<DailyRate>
+        rateHistory: List<DailyRate>,
+        preferredKind: TxKind? = null
     ): ParsedCaptureItem? {
-        val amount = extractFirstNumber(clause) ?: return null
+        val monedaDetectada = detectMonedaDetectada(clause, isReceiptOrTransfer = false)
+        val amount = extractFirstNumber(clause, preferVenezuelanFormat = monedaDetectada == "VES") ?: return null
         if (amount <= 0.0) return null
         val dateIso = extractDateIso(clause, todayIso) ?: todayIso
         val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
-        val currency = detectCurrency(clause, settings)
-        val converted = convertToPrimary(amount, currency, settings, appliedRate)
-        val kind = detectTxKind(clause)
-        val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(clause)
-        val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(clause, category, converted)
+        val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
+            rawAmount = amount,
+            monedaDetectada = monedaDetectada,
+            tasaDelDia = appliedRate
+        )
+        val displayCurrency = if (calc.monedaDetectada == "VES") {
+            settings.secondaryCurrency
+        } else {
+            if (clause.lowercase().contains("usdt")) "USDT" else "USD"
+        }
+        val kind = detectTxKind(clause, preferredKind)
+        val category = detectCategory(clause, kind)
+        val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(clause, category, calc.montoUsd)
         val pocket = suggestPocket(kind, clause, category)
 
         return ParsedCaptureItem(
             title = cleanTitle(clause, category),
             amount = round2(amount),
-            currency = currency,
-            convertedAmountPrimary = converted,
+            currency = displayCurrency,
+            convertedAmountPrimary = calc.montoUsd,
             category = category,
             pocketKindSuggestion = pocket,
             isAntExpense = isAnt,
             merchantRef = null,
             dateIso = dateIso,
-            kind = kind
+            kind = kind,
+            monedaDetectada = calc.monedaDetectada,
+            montoBs = calc.montoBs,
+            montoUsd = calc.montoUsd,
+            tasaAplicada = calc.tasaAplicada
         )
     }
 
-    private fun extractFirstNumber(text: String): Double? {
-        val match = Regex("""\d+(?:[.,]\d{1,3})*(?:[.,]\d{1,2})?""").find(text) ?: return null
-        return parseFlexibleNumber(match.value)
+    private fun normalizeOcrNumberSpacing(line: String): String {
+        // Fix OCR spacing inside Venezuelan numbers like "6. 304, 81" -> "6.304,81"
+        return line.replace(Regex("""(\d)\s*([.,])\s*(\d)"""), "$1$2$3")
     }
 
-    private fun extractReceiptAmount(lines: List<String>): Double? {
-        val priorityKeywords = listOf("total", "monto", "importe", "pagar", "bs", "usd", "$")
-        val priorityCandidates = mutableListOf<Double>()
-        val otherCandidates = mutableListOf<Double>()
+    private fun extractFirstNumber(text: String, preferVenezuelanFormat: Boolean): Double? {
+        val clean = normalizeOcrNumberSpacing(text)
+        val match = Regex("""\d+(?:[.,]\d{1,3})*(?:[.,]\d{1,2})?""").find(clean) ?: return null
+        return parseFlexibleNumber(match.value, preferVenezuelanFormat)
+    }
 
-        lines.forEach { line ->
-            val lower = line.lowercase()
-            // Skip phone numbers or long reference IDs (>= 8 digits without decimals)
-            val numbers = Regex("""\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?""").findAll(line)
+    private fun extractReceiptAmountAndCurrency(
+        lines: List<String>,
+        fullRawText: String
+    ): Pair<Double, String>? {
+        val docCurrency = detectMonedaDetectada(fullRawText, isReceiptOrTransfer = true)
+
+        val tier1Total = mutableListOf<Pair<Double, String>>()
+        val tier2Monto = mutableListOf<Pair<Double, String>>()
+        val tier3CurrencyLine = mutableListOf<Pair<Double, String>>()
+        val tier4Other = mutableListOf<Pair<Double, String>>()
+
+        val metadataSkipRegex = Regex(
+            """\b(rif|nit|c\.?i\.?|cedula|tlf|telf|telefono|fecha|hora|lote|terminal|term|afiliado|autoriz|aprob|tarjeta|cuenta|referencia|nro\.?\s*ref)\b"""
+        )
+
+        lines.forEach { rawLine ->
+            val lower = normalizeAccents(rawLine.lowercase())
+            val hasTotalWord = lower.contains("total") && !lower.contains("subtotal")
+            val hasMontoWord = listOf("monto", "importe", "a pagar", "pagar", "valor").any { it in lower }
+
+            // Skip pure metadata lines (RIF, date, card, ref, etc.) unless they explicitly hold total/monto
+            if (metadataSkipRegex.containsMatchIn(lower) && !hasTotalWord && !hasMontoWord) {
+                return@forEach
+            }
+
+            // Strip dates, RIF numbers, and percentage markers like "IVA 16%" before extracting amounts
+            val sanitizedLine = rawLine
+                .replace(Regex("""\b[JVGECjvgce]-?\s*\d{6,10}(?:-\d)?\b"""), " ")
+                .replace(Regex("""\b\d{1,4}[/-]\d{1,2}[/-]\d{2,4}\b"""), " ")
+                .replace(Regex("""\d+(?:[.,]\d+)?\s*%"""), " ")
+
+            val lineHasExplicitUsd = hasExplicitUsdMarker(rawLine)
+            val lineHasExplicitVes = hasExplicitVesMarker(rawLine)
+            val lineCurrency = when {
+                lineHasExplicitVes && !lineHasExplicitUsd -> "VES"
+                lineHasExplicitUsd && !lineHasExplicitVes -> "USD"
+                lineHasExplicitVes && lineHasExplicitUsd -> {
+                    // Prefer whichever appears right before a number or default to docCurrency
+                    if (Regex("""(bs\.?|ves)\s*\d""", RegexOption.IGNORE_CASE).containsMatchIn(rawLine)) "VES"
+                    else if (Regex("""(\$|usd|usdt)\s*\d""", RegexOption.IGNORE_CASE).containsMatchIn(rawLine)) "USD"
+                    else docCurrency
+                }
+                else -> docCurrency
+            }
+
+            val numbers = Regex("""\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?""").findAll(sanitizedLine)
                 .mapNotNull { m ->
                     val raw = m.value
                     val digitsOnly = raw.filter { it.isDigit() }
                     if (digitsOnly.length >= 9 && !raw.contains('.') && !raw.contains(',')) null
-                    else parseFlexibleNumber(raw)
+                    else parseFlexibleNumber(raw, preferVenezuelanFormat = lineCurrency == "VES")
                 }
                 .filter { it in 0.01..500_000_000.0 }
                 .toList()
 
             if (numbers.isNotEmpty()) {
-                if (priorityKeywords.any { it in lower }) {
-                    priorityCandidates.addAll(numbers)
-                } else {
-                    otherCandidates.addAll(numbers)
+                val maxInLine = numbers.max()
+                val pair = maxInLine to lineCurrency
+                when {
+                    hasTotalWord -> tier1Total.add(pair)
+                    hasMontoWord -> tier2Monto.add(pair)
+                    lineHasExplicitVes || lineHasExplicitUsd -> tier3CurrencyLine.add(pair)
+                    else -> tier4Other.add(pair)
                 }
             }
         }
-        return priorityCandidates.maxOrNull() ?: otherCandidates.maxOrNull()
+
+        return tier1Total.maxByOrNull { it.first }
+            ?: tier2Monto.maxByOrNull { it.first }
+            ?: tier3CurrencyLine.maxByOrNull { it.first }
+            ?: tier4Other.maxByOrNull { it.first }
     }
 
-    private fun parseFlexibleNumber(raw: String): Double? {
+    /**
+     * Normalizes Venezuelan numeric formatting (`.` for thousands, `,` for decimals -> e.g. `6.304,81` => `6304.81`)
+     * as well as standard dot-decimal numbers (`939.00` => `939.00`).
+     */
+    private fun parseFlexibleNumber(raw: String, preferVenezuelanFormat: Boolean = true): Double? {
         val clean = raw.trim()
         if (clean.isEmpty()) return null
         val normalized = when {
+            // Both '.' and ',' present -> whichever comes last is the decimal separator
             clean.contains(',') && clean.contains('.') -> {
                 if (clean.lastIndexOf(',') > clean.lastIndexOf('.')) {
+                    // Venezuelan/European: 6.304,81 -> 6304.81
                     clean.replace(".", "").replace(',', '.')
                 } else {
+                    // US: 6,304.81 -> 6304.81
                     clean.replace(",", "")
                 }
             }
+            // Only ',' present -> 6304,81 -> 6304.81 (or thousands if > 2 digits after comma)
             clean.contains(',') -> {
                 val afterComma = clean.substringAfterLast(',')
                 if (afterComma.length <= 2) clean.replace(',', '.')
                 else clean.replace(",", "")
+            }
+            // Multiple '.' present (e.g. 1.250.000) -> always thousands separators
+            clean.count { it == '.' } > 1 -> clean.replace(".", "")
+            // Single '.' with exactly 3 trailing digits (e.g. 6.304 or 1.500) in VES context -> thousands
+            clean.contains('.') -> {
+                val afterDot = clean.substringAfterLast('.')
+                if (preferVenezuelanFormat && afterDot.length == 3) clean.replace(".", "")
+                else clean
             }
             else -> clean
         }
         return normalized.toDoubleOrNull()
     }
 
-    private fun detectCurrency(text: String, settings: UserSettings): String {
+    private fun hasExplicitUsdMarker(text: String): Boolean {
         val lower = normalizeAccents(text.lowercase())
-        return when {
-            Regex("""\b(bs|ves|bolivar|bolivares|pago movil|banesco|mercantil|bdv|provincial|bancamiga)\b""")
-                .containsMatchIn(lower) || lower.contains("bs.") -> settings.secondaryCurrency
-            lower.contains("usdt") -> "USDT"
-            lower.contains("$") || lower.contains("usd") || lower.contains("dolar") || lower.contains("zelle") ->
-                settings.primaryCurrency
-            else -> settings.primaryCurrency
-        }
+        return text.contains("$") ||
+            Regex("""\b(usd|usdt|zelle|binance|dolar|dolares)\b""").containsMatchIn(lower)
     }
 
-    private fun convertToPrimary(
-        amount: Double,
-        currency: String,
-        settings: UserSettings,
-        appliedRate: Double
-    ): Double {
-        if (currency.equals(settings.primaryCurrency, ignoreCase = true) ||
-            (currency.equals("USD", true) && settings.primaryCurrency.equals("USDT", true)) ||
-            (currency.equals("USDT", true) && settings.primaryCurrency.equals("USD", true))
-        ) {
-            return ExactCurrencyMath.roundMoney(amount)
+    private fun hasExplicitVesMarker(text: String): Boolean {
+        val lower = normalizeAccents(text.lowercase())
+        return lower.contains("bs.") ||
+            lower.contains("bs.s") ||
+            lower.contains("bs.d") ||
+            Regex("""\b(bs|bss|bsd|ves|bolivar|bolivares)\b""").containsMatchIn(lower) ||
+            Regex("""\b[jvgec]-?\s*\d{6,10}\b""").containsMatchIn(lower) ||
+            Regex("""\brif\b""").containsMatchIn(lower) ||
+            Regex("""\biva\s*16\s*%?\b""").containsMatchIn(lower) ||
+            Regex("""\b(seniat|pago movil|punto de venta|pos|tdc|tdd|banesco|mercantil|bdv|banco de venezuela|provincial|bbva|bancamiga|bnc|bicentenario|tesoro|banplus|bancaribe|exterior|plaza|caroni|sofitasa|lote|afiliado|terminal)\b""")
+                .containsMatchIn(lower)
+    }
+
+    /**
+     * Strict smart currency classification ("VES" or "USD"):
+     * - "VES" if it mentions Bs/Bs./Bs.S/Bs.D/VES/Bolívares, RIF (J-/V-/G-), IVA 16%, or POS / Pago Móvil / national transfer without explicit `$`.
+     * - "USD" ONLY if `$`, `USD`, `USDT`, `Zelle` or `Binance` (or dólares) is explicitly present.
+     * - Default rule: Tickets, bank slips, or inputs without a clear `$`/USD marker default to "VES".
+     */
+    private fun detectMonedaDetectada(text: String, isReceiptOrTransfer: Boolean): String {
+        val explicitUsd = hasExplicitUsdMarker(text)
+        val explicitVes = hasExplicitVesMarker(text)
+        return when {
+            explicitVes && !explicitUsd -> "VES"
+            explicitUsd && !explicitVes -> "USD"
+            explicitVes && explicitUsd -> {
+                // If receipt has both (e.g. RIF + $ total vs Bs total), prefer explicit $ only if paired with amount and not Bs
+                val bsPairedWithNumber = Regex("""(bs\.?s?\.?d?|ves)\s*\d""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+                if (bsPairedWithNumber) "VES" else "USD"
+            }
+            // No clear symbol: default to VES (covers tickets, POS, bank slips, and ambiguous amounts)
+            else -> if (isReceiptOrTransfer) "VES" else "VES"
         }
-        return ExactCurrencyMath.convertBsToUsd(amount, appliedRate).coerceAtLeast(0.01)
     }
 
     private fun resolveRateForDate(
@@ -507,28 +635,47 @@ class LocalFinanceEngine {
         return ExactCurrencyMath.roundRate(prior ?: fallbackRate)
     }
 
-    private fun detectTxKind(text: String): TxKind {
+    private fun detectTxKind(text: String, preferredKind: TxKind? = null): TxKind {
         val lower = normalizeAccents(text.lowercase())
-        val incomeHints = listOf("recibi", "cobre", "ingreso", "sueldo", "nomina", "quincena", "me pagaron", "gane", "deposito")
-        return if (incomeHints.any { it in lower }) TxKind.INCOME else TxKind.EXPENSE
+        val incomeHints = listOf(
+            "recibi", "cobre", "ingreso", "sueldo", "nomina", "quincena",
+            "me pagaron", "gane", "deposito", "venta", "vendi", "abono",
+            "pago recibido", "transferencia recibida", "honorarios", "freelance"
+        )
+        val expenseHints = listOf(
+            "gaste", "pague", "compre", "almuerzo", "cena", "cafe",
+            "transporte", "pasaje", "farmacia", "supermercado", "factura"
+        )
+        return when {
+            incomeHints.any { it in lower } -> TxKind.INCOME
+            expenseHints.any { it in lower } -> TxKind.EXPENSE
+            else -> preferredKind ?: TxKind.EXPENSE
+        }
     }
 
-    private fun detectCategory(text: String): String {
+    private fun detectCategory(text: String, kind: TxKind = TxKind.EXPENSE): String {
         val lower = normalizeAccents(text.lowercase())
+        if (kind != TxKind.EXPENSE) {
+            return when {
+                listOf("pago", "cobre", "cobro", "transferencia", "recibi", "reembolso", "devolucion")
+                    .any { it in lower } -> "Pago recibido"
+                listOf("ahorro", "extra", "bono", "propina", "interes", "premio", "rendimiento")
+                    .any { it in lower } -> "Ahorro extra"
+                listOf("sueldo", "nomina", "quincena", "salario", "venta", "vendi", "cliente", "trabajo", "proyecto", "freelance", "honorarios")
+                    .any { it in lower } -> "Trabajo/Ventas"
+                else -> "Trabajo/Ventas"
+            }
+        }
         return when {
-            listOf("cafe", "café", "espresso", "latte", "helado", "dulce", "snack", "galleta", "refresco", "chucheria", "empanada")
-                .any { it in lower } -> "Café y Snacks"
-            listOf("delivery", "pedidosya", "yummy", "domicilio")
-                .any { it in lower } -> "Delivery"
+            listOf("cafe", "café", "espresso", "latte", "helado", "dulce", "snack", "galleta", "refresco", "chucheria", "empanada", "delivery", "pedidosya", "yummy", "domicilio", "antojo", "cerveza", "netflix", "spotify", "streaming", "suscripcion", "gusto", "hormiga")
+                .any { it in lower } -> "Gustos/Hormiga"
             listOf("almuerzo", "cena", "desayuno", "comida", "restaurante", "pizza", "hamburguesa", "arepa", "mercado", "supermercado", "panaderia")
                 .any { it in lower } -> "Comida"
-            listOf("pasaje", "taxi", "ridery", "yummy rides", "metro", "gasolina", "autobus", "transporte", "estacionamiento")
+            listOf("pasaje", "taxi", "ridery", "yummy rides", "metro", "gasolina", "autobus", "transporte", "estacionamiento", "uber")
                 .any { it in lower } -> "Transporte"
-            listOf("netflix", "spotify", "streaming", "disney", "youtube", "suscripcion", "prime", "icloud")
-                .any { it in lower } -> "Suscripciones"
-            listOf("alquiler", "renta", "luz", "agua", "internet", "condominio", "telefono", "cantv", "fibex", "inter")
-                .any { it in lower } -> "Vivienda y Servicios"
-            listOf("farmacia", "farmatodo", "locatel", "medico", "consulta", "medicina", "pastilla", "salud")
+            listOf("alquiler", "renta", "luz", "agua", "internet", "condominio", "telefono", "cantv", "fibex", "inter", "servicio", "gas")
+                .any { it in lower } -> "Servicios"
+            listOf("farmacia", "farmatodo", "locatel", "medico", "consulta", "medicina", "pastilla", "salud", "laboratorio")
                 .any { it in lower } -> "Salud"
             listOf("ropa", "zapatos", "tienda", "camisa", "regalo", "compra")
                 .any { it in lower } -> "Compras"
@@ -538,9 +685,9 @@ class LocalFinanceEngine {
 
     private fun isLikelyAntExpense(text: String, category: String, amountPrimary: Double): Boolean {
         val lower = normalizeAccents(text.lowercase())
-        if (category == "Café y Snacks" || category == "Delivery" || category == "Suscripciones") return true
+        if (category == "Gustos/Hormiga") return true
         if (listOf("antojo", "dulce", "propina", "cerveza", "snack", "cafe").any { it in lower }) return true
-        return amountPrimary <= 8.0 && category != "Vivienda y Servicios" && category != "Salud"
+        return amountPrimary <= 8.0 && category != "Servicios" && category != "Salud"
     }
 
     private fun suggestPocket(kind: TxKind, text: String, category: String): PocketKind {
@@ -548,9 +695,9 @@ class LocalFinanceEngine {
         if (listOf("preste", "prestamo", "por cobrar", "me debe").any { it in lower }) {
             return PocketKind.RECEIVABLE
         }
-        if (kind == TxKind.INCOME) return PocketKind.SAVINGS
+        if (kind == TxKind.INCOME) return PocketKind.FREE
         return when (category) {
-            "Vivienda y Servicios", "Salud", "Suscripciones" -> PocketKind.FIXED
+            "Servicios", "Salud" -> PocketKind.FIXED
             else -> PocketKind.FREE
         }
     }
