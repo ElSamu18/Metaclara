@@ -1,0 +1,207 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserSettings(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.primaryCurrency is string && data.primaryCurrency.size() >= 2 && data.primaryCurrency.size() <= 6 &&
+             data.secondaryCurrency is string && data.secondaryCurrency.size() >= 2 && data.secondaryCurrency.size() <= 6 &&
+             data.exchangeRate is number && data.exchangeRate > 0 && data.exchangeRate <= 100000000 &&
+             data.dailyLimitPrimary is number && data.dailyLimitPrimary >= 0 && data.dailyLimitPrimary <= 10000000 &&
+             data.darkTheme is bool &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 36500 &&
+             data.lastStreakDate is string && data.lastStreakDate.size() >= 1 && data.lastStreakDate.size() <= 20;
+    }
+
+    function isValidPocket(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.kind in ['SAVINGS', 'FIXED', 'FREE', 'RECEIVABLE'] &&
+             data.allocationPercent is int && data.allocationPercent >= 0 && data.allocationPercent <= 100 &&
+             data.balancePrimary is number && data.balancePrimary >= -100000000 && data.balancePrimary <= 100000000 &&
+             data.iconName is string && data.iconName.size() >= 1 && data.iconName.size() <= 40 &&
+             data.colorHex is string && data.colorHex.size() >= 1 && data.colorHex.size() <= 20 &&
+             (!('debtorName' in data) || (data.debtorName is string && data.debtorName.size() <= 80)) &&
+             data.settled is bool;
+    }
+
+    function isValidTransaction(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.kind in ['EXPENSE', 'INCOME', 'REPAYMENT'] &&
+             data.amountPrimary is number && data.amountPrimary > 0 && data.amountPrimary <= 100000000 &&
+             data.originalAmount is number && data.originalAmount > 0 && data.originalAmount <= 1000000000 &&
+             data.originalCurrency is string && data.originalCurrency.size() >= 2 && data.originalCurrency.size() <= 6 &&
+             data.exchangeRateUsed is number && data.exchangeRateUsed > 0 && data.exchangeRateUsed <= 100000000 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.pocketId is string && data.pocketId.size() >= 1 && data.pocketId.size() <= 128 &&
+             data.pocketName is string && data.pocketName.size() >= 1 && data.pocketName.size() <= 60 &&
+             data.antExpense is bool &&
+             data.source in ['MANUAL', 'TEXT_AI', 'VOICE_AI', 'OCR_AI', 'INCOME_SPLIT', 'CHALLENGE'] &&
+             (!('merchantRef' in data) || (data.merchantRef is string && data.merchantRef.size() <= 120)) &&
+             data.dateIso is string && data.dateIso.size() >= 1 && data.dateIso.size() <= 20 &&
+             data.hourOfDay is int && data.hourOfDay >= 0 && data.hourOfDay <= 23;
+    }
+
+    function isValidGoal(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.targetPrimary is number && data.targetPrimary > 0 && data.targetPrimary <= 1000000000 &&
+             data.savedPrimary is number && data.savedPrimary >= 0 && data.savedPrimary <= 1000000000 &&
+             data.targetDateIso is string && data.targetDateIso.size() >= 1 && data.targetDateIso.size() <= 20 &&
+             data.primaryGoal is bool &&
+             data.completed is bool;
+    }
+
+    function isValidChallenge(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.kind in ['COOLING_48H', 'WEEKLY_MICRO'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.amountPrimary is number && data.amountPrimary >= 0 && data.amountPrimary <= 100000000 &&
+             data.originalCurrency is string && data.originalCurrency.size() >= 2 && data.originalCurrency.size() <= 6 &&
+             data.needLevel in ['LOW', 'MEDIUM', 'HIGH'] &&
+             data.delayDays is int && data.delayDays >= 0 && data.delayDays <= 36500 &&
+             data.weeklyBudgetPercent is number && data.weeklyBudgetPercent >= 0 && data.weeklyBudgetPercent <= 10000 &&
+             data.futureValuePrimary is number && data.futureValuePrimary >= 0 && data.futureValuePrimary <= 1000000000 &&
+             data.aiVerdict is string && data.aiVerdict.size() <= 600 &&
+             data.status in ['WAITING', 'SKIPPED_SAVED', 'BOUGHT', 'ACTIVE', 'COMPLETED'] &&
+             data.unlockAtMillis is int && data.unlockAtMillis >= 0;
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(settingId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'primaryCurrency', 'secondaryCurrency', 'exchangeRate', 'dailyLimitPrimary', 'darkTheme', 'streakDays', 'lastStreakDate', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'primaryCurrency', 'secondaryCurrency', 'exchangeRate', 'dailyLimitPrimary', 'darkTheme', 'streakDays', 'lastStreakDate', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserSettings(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       isValidUserSettings(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['primaryCurrency', 'secondaryCurrency', 'exchangeRate', 'dailyLimitPrimary', 'darkTheme', 'streakDays', 'lastStreakDate', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(settingId);
+    }
+
+    match /users/{userId}/pockets/{pocketId} {
+      allow get: if isOwner(userId) && isValidId(pocketId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(pocketId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'name', 'kind', 'allocationPercent', 'balancePrimary', 'iconName', 'colorHex', 'settled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'kind', 'allocationPercent', 'balancePrimary', 'iconName', 'colorHex', 'debtorName', 'settled', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidPocket(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(pocketId) &&
+                       isValidPocket(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'allocationPercent', 'balancePrimary', 'iconName', 'colorHex', 'debtorName', 'settled', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['balancePrimary', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['balancePrimary', 'settled', 'updatedAt'])
+                       );
+      allow delete: if isOwner(userId) && isValidId(pocketId);
+    }
+
+    match /users/{userId}/transactions/{txId} {
+      allow get: if isOwner(userId) && isValidId(txId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(txId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'title', 'kind', 'amountPrimary', 'originalAmount', 'originalCurrency', 'exchangeRateUsed', 'category', 'pocketId', 'pocketName', 'antExpense', 'source', 'dateIso', 'hourOfDay', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'kind', 'amountPrimary', 'originalAmount', 'originalCurrency', 'exchangeRateUsed', 'category', 'pocketId', 'pocketName', 'antExpense', 'source', 'merchantRef', 'dateIso', 'hourOfDay', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidTransaction(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(txId) &&
+                       isValidTransaction(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'pocketId', 'pocketName', 'antExpense', 'merchantRef', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(txId);
+    }
+
+    match /users/{userId}/goals/{goalId} {
+      allow get: if isOwner(userId) && isValidId(goalId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(goalId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'title', 'targetPrimary', 'savedPrimary', 'targetDateIso', 'primaryGoal', 'completed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'targetPrimary', 'savedPrimary', 'targetDateIso', 'primaryGoal', 'completed', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidGoal(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(goalId) &&
+                       isValidGoal(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'targetPrimary', 'savedPrimary', 'targetDateIso', 'primaryGoal', 'completed', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['savedPrimary', 'completed', 'updatedAt'])
+                       );
+      allow delete: if isOwner(userId) && isValidId(goalId);
+    }
+
+    match /users/{userId}/challenges/{challengeId} {
+      allow get: if isOwner(userId) && isValidId(challengeId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(challengeId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'kind', 'title', 'amountPrimary', 'originalCurrency', 'needLevel', 'delayDays', 'weeklyBudgetPercent', 'futureValuePrimary', 'aiVerdict', 'status', 'unlockAtMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'kind', 'title', 'amountPrimary', 'originalCurrency', 'needLevel', 'delayDays', 'weeklyBudgetPercent', 'futureValuePrimary', 'aiVerdict', 'status', 'unlockAtMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidChallenge(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(challengeId) &&
+                       isValidChallenge(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       existing().status in ['WAITING', 'ACTIVE'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(challengeId);
+    }
+  }
+}

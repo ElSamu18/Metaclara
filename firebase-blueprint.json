@@ -1,0 +1,191 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User currency preferences, exchange rate, daily budget limit, theme, and saving streak.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "primaryCurrency": { "type": "string", "description": "Primary currency code e.g. USD" },
+        "secondaryCurrency": { "type": "string", "description": "Secondary local currency code e.g. VES or MXN" },
+        "exchangeRate": { "type": "number", "description": "Conversion rate: 1 primary = exchangeRate secondary" },
+        "dailyLimitPrimary": { "type": "number", "description": "Daily free spending limit in primary currency" },
+        "darkTheme": { "type": "boolean", "description": "Whether dark fintech theme is active" },
+        "streakDays": { "type": "integer", "description": "Consecutive days without ant expenses" },
+        "lastStreakDate": { "type": "string", "description": "ISO date of last streak check" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "userId",
+        "primaryCurrency",
+        "secondaryCurrency",
+        "exchangeRate",
+        "dailyLimitPrimary",
+        "darkTheme",
+        "streakDays",
+        "lastStreakDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Pocket": {
+      "title": "Pocket",
+      "description": "Budget or savings pocket (Pay Yourself First) or friend receivable.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "type": "string", "enum": ["SAVINGS", "FIXED", "FREE", "RECEIVABLE"] },
+        "allocationPercent": { "type": "integer" },
+        "balancePrimary": { "type": "number" },
+        "iconName": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "debtorName": { "type": "string" },
+        "settled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "name",
+        "kind",
+        "allocationPercent",
+        "balancePrimary",
+        "iconName",
+        "colorHex",
+        "settled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Expense, income, or receivable repayment record in dual currency.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "enum": ["EXPENSE", "INCOME", "REPAYMENT"] },
+        "amountPrimary": { "type": "number" },
+        "originalAmount": { "type": "number" },
+        "originalCurrency": { "type": "string" },
+        "exchangeRateUsed": { "type": "number" },
+        "category": { "type": "string" },
+        "pocketId": { "type": "string" },
+        "pocketName": { "type": "string" },
+        "antExpense": { "type": "boolean" },
+        "source": { "type": "string", "enum": ["MANUAL", "TEXT_AI", "VOICE_AI", "OCR_AI", "INCOME_SPLIT", "CHALLENGE"] },
+        "merchantRef": { "type": "string" },
+        "dateIso": { "type": "string" },
+        "hourOfDay": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "kind",
+        "amountPrimary",
+        "originalAmount",
+        "originalCurrency",
+        "exchangeRateUsed",
+        "category",
+        "pocketId",
+        "pocketName",
+        "antExpense",
+        "source",
+        "dateIso",
+        "hourOfDay",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Goal": {
+      "title": "Goal",
+      "description": "Savings goal tracked by the user and used for opportunity cost simulations.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "targetPrimary": { "type": "number" },
+        "savedPrimary": { "type": "number" },
+        "targetDateIso": { "type": "string" },
+        "primaryGoal": { "type": "boolean" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "targetPrimary",
+        "savedPrimary",
+        "targetDateIso",
+        "primaryGoal",
+        "completed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Challenge": {
+      "title": "Challenge",
+      "description": "48-hour anti-impulse cooling item or weekly AI micro-challenge.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["COOLING_48H", "WEEKLY_MICRO"] },
+        "title": { "type": "string" },
+        "amountPrimary": { "type": "number" },
+        "originalCurrency": { "type": "string" },
+        "needLevel": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "delayDays": { "type": "integer" },
+        "weeklyBudgetPercent": { "type": "number" },
+        "futureValuePrimary": { "type": "number" },
+        "aiVerdict": { "type": "string" },
+        "status": { "type": "string", "enum": ["WAITING", "SKIPPED_SAVED", "BOUGHT", "ACTIVE", "COMPLETED"] },
+        "unlockAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "kind",
+        "title",
+        "amountPrimary",
+        "originalCurrency",
+        "needLevel",
+        "delayDays",
+        "weeklyBudgetPercent",
+        "futureValuePrimary",
+        "aiVerdict",
+        "status",
+        "unlockAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "User-scoped configuration settings"
+    },
+    "/users/{userId}/pockets/{pocketId}": {
+      "schema": { "$ref": "#/entities/Pocket" },
+      "description": "User-scoped savings/budget pockets and friend receivables"
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User-scoped financial transactions"
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/Goal" },
+      "description": "User-scoped savings goals"
+    },
+    "/users/{userId}/challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/Challenge" },
+      "description": "User-scoped 48h cooling items and weekly micro-challenges"
+    }
+  }
+}
