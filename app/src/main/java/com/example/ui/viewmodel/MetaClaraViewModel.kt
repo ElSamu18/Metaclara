@@ -891,6 +891,14 @@ class MetaClaraViewModel(
         }
     }
 
+    fun deleteGoal(goal: Goal) {
+        viewModelScope.launch {
+            repository.deleteGoal(currentUserId, goal)
+                .onSuccess { _events.tryEmit("Meta \"${goal.title}\" eliminada") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "No se pudo eliminar la meta") }
+        }
+    }
+
     // --- Anti-Impulse Simulator & 48h Cooling ---
 
     fun extractPriceTagFromPhoto(bitmap: Bitmap) {

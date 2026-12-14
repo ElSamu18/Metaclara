@@ -61,11 +61,31 @@ interface MetaClaraDao {
     @Query("SELECT * FROM goals WHERE id = :goalId LIMIT 1")
     suspend fun getGoalById(goalId: String): GoalEntity?
 
+    @Query("SELECT * FROM goals WHERE userId = :userId ORDER BY primaryGoal DESC, createdAtMillis ASC")
+    suspend fun getGoalsOnce(userId: String): List<GoalEntity>
+
     @Query("SELECT COUNT(*) FROM goals WHERE userId = :userId")
     suspend fun countGoals(userId: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGoal(goal: GoalEntity)
+
+    @Query("DELETE FROM goals WHERE id = :goalId")
+    suspend fun deleteGoalById(goalId: String)
+
+    @Transaction
+    suspend fun deleteGoalAndPromoteNext(userId: String, goalId: String) {
+        deleteGoalById(goalId)
+        val remaining = getGoalsOnce(userId)
+        if (remaining.isNotEmpty() && remaining.none { it.primaryGoal }) {
+            upsertGoal(
+                remaining.first().copy(
+                    primaryGoal = true,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
 
     @Query("SELECT * FROM challenges WHERE userId = :userId ORDER BY createdAtMillis DESC")
     fun observeChallenges(userId: String): Flow<List<ChallengeEntity>>

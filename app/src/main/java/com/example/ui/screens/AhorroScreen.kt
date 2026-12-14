@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
@@ -44,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -92,6 +94,7 @@ fun AhorroScreen(
     onDismissReward: () -> Unit,
     onCreateGoal: (String, Double, String) -> Unit,
     onContributeGoal: (Goal, Double) -> Unit,
+    onDeleteGoal: (Goal) -> Unit,
     onOpenIncomeSplit: () -> Unit,
     onCreatePocket: (String, PocketKind, Long, Double, String?) -> Unit,
     onSettleReceivable: (Pocket) -> Unit,
@@ -104,6 +107,7 @@ fun AhorroScreen(
 
     var showNewGoalDialog by remember { mutableStateOf(false) }
     var contributeTarget by remember { mutableStateOf<Goal?>(null) }
+    var deleteGoalTarget by remember { mutableStateOf<Goal?>(null) }
     var showNewPocketDialog by remember { mutableStateOf(false) }
 
     var receivablesExpanded by remember { mutableStateOf(false) }
@@ -225,63 +229,116 @@ fun AhorroScreen(
                 }
             }
 
-            items(state.goals, key = { "goal_${it.id}" }) { goal ->
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        width = if (goal.primaryGoal) 1.5.dp else 1.dp,
-                        color = if (goal.primaryGoal) EmeraldPrimary.copy(alpha = 0.5f) else ext.cardBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+            if (state.goals.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("goals_empty_state")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(ext.emeraldSoft),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (goal.completed) Icons.Rounded.CheckCircle else Icons.Rounded.Flag,
-                                        contentDescription = null,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = goal.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (goal.primaryGoal) "Meta principal · ${goal.targetDateIso}" else "Obj. ${goal.targetDateIso}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ext.textSecondary
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Flag,
+                                contentDescription = null,
+                                tint = ext.textSecondary,
+                                modifier = Modifier.size(28.dp)
+                            )
                             Text(
-                                text = "${goal.progressPercent}%",
+                                text = "Aún no tienes metas de ahorro",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldPrimary
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Toca \"Nueva\" para crear una meta y seguir tu progreso.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.textSecondary
                             )
                         }
+                    }
+                }
+            } else {
+                items(state.goals, key = { "goal_${it.id}" }) { goal ->
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (goal.primaryGoal) 1.5.dp else 1.dp,
+                            color = if (goal.primaryGoal) EmeraldPrimary.copy(alpha = 0.5f) else ext.cardBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("goal_card_${goal.id}")
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ext.emeraldSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (goal.completed) Icons.Rounded.CheckCircle else Icons.Rounded.Flag,
+                                            contentDescription = null,
+                                            tint = EmeraldPrimary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = goal.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (goal.primaryGoal) "Meta principal · ${goal.targetDateIso}" else "Obj. ${goal.targetDateIso}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ext.textSecondary
+                                        )
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "${goal.progressPercent}%",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldPrimary
+                                    )
+                                    IconButton(
+                                        onClick = { deleteGoalTarget = goal },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(40.dp)
+                                            .testTag("delete_goal_button_${goal.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Eliminar meta ${goal.title}",
+                                            tint = ext.textSecondary.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
 
                         Spacer(modifier = Modifier.height(10.dp))
                         AnimatedEmeraldProgressBar(progress = goal.progressFraction)
@@ -327,6 +384,7 @@ fun AhorroScreen(
                         }
                     }
                 }
+            }
             }
 
             // 2. BOLSILLOS (Below Goals, clean cards without duplicate subtitle text)
@@ -693,6 +751,18 @@ fun AhorroScreen(
         )
     }
 
+    deleteGoalTarget?.let { goal ->
+        DeleteGoalConfirmationDialog(
+            goal = goal,
+            currency = settings.primaryCurrency,
+            onDismiss = { deleteGoalTarget = null },
+            onConfirm = {
+                onDeleteGoal(goal)
+                deleteGoalTarget = null
+            }
+        )
+    }
+
     if (showNewPocketDialog) {
         NewPocketDialog(
             currency = settings.primaryCurrency,
@@ -976,6 +1046,52 @@ private fun ContributeGoalDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun DeleteGoalConfirmationDialog(
+    goal: Goal,
+    currency: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val ext = LocalExtendedColors.current
+    val detailText = if (goal.savedPrimary > 0.0) {
+        "¿Seguro que deseas eliminar \"${goal.title}\"? Tiene ${formatCurrency(goal.savedPrimary, currency)} registrados y esta acción no se puede deshacer."
+    } else {
+        "¿Seguro que deseas eliminar la meta \"${goal.title}\"? Esta acción no se puede deshacer."
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Eliminar meta") },
+        text = {
+            Text(
+                text = detailText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = ext.textSecondary
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CoralDanger,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.testTag("confirm_delete_goal_button")
+            ) {
+                Text("Eliminar", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_delete_goal_button")
+            ) {
+                Text("Cancelar")
+            }
         }
     )
 }

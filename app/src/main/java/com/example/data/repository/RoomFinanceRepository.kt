@@ -65,7 +65,8 @@ class RoomFinanceRepository(
         val now = System.currentTimeMillis()
         val today = todayIso()
         val initialRate = ExactCurrencyMath.roundRate(localProfile.initialExchangeRate)
-        if (dao.getSettingsOnce(userId) == null) {
+        val isFirstSeed = dao.getSettingsOnce(userId) == null
+        if (isFirstSeed) {
             dao.upsertSettings(
                 UserSettingsEntity(
                     userId = userId,
@@ -133,7 +134,7 @@ class RoomFinanceRepository(
                 )
             )
         }
-        if (dao.countGoals(userId) == 0) {
+        if (isFirstSeed && dao.countGoals(userId) == 0) {
             dao.upsertGoal(
                 Goal(
                     id = "goal_${UUID.randomUUID().toString().take(8)}",
@@ -354,6 +355,10 @@ class RoomFinanceRepository(
                 updatedAtMillis = System.currentTimeMillis()
             )
         )
+    }
+
+    override suspend fun deleteGoal(userId: String, goal: Goal): Result<Unit> = runCatching {
+        dao.deleteGoalAndPromoteNext(userId, goal.id)
     }
 
     override suspend fun addChallenge(userId: String, challenge: Challenge): Result<Unit> = runCatching {

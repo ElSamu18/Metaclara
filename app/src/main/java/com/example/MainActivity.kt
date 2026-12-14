@@ -395,6 +395,9 @@ fun MetaClaraAppShell(
                                     onContributeGoal = { goal, amt ->
                                         viewModel.contributeToGoal(goal, amt)
                                     },
+                                    onDeleteGoal = { goal ->
+                                        viewModel.deleteGoal(goal)
+                                    },
                                     onOpenIncomeSplit = { showIncomeSplitSheet = true },
                                     onCreatePocket = { name, kind, pct, bal, debtor ->
                                         viewModel.createPocket(name, kind, pct, bal, debtor)
