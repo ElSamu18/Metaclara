@@ -213,7 +213,7 @@ class MetaClaraViewModel(
             repository.updateSettings(
                 userId = currentUserId,
                 primaryCurrency = primaryCurrency.uppercase().ifBlank { "USD" },
-                secondaryCurrency = secondaryCurrency.uppercase().ifBlank { "MXN" },
+                secondaryCurrency = secondaryCurrency.uppercase().ifBlank { "VES" },
                 exchangeRate = exchangeRate.coerceAtLeast(0.01),
                 dailyLimitPrimary = dailyLimitPrimary.coerceAtLeast(1.0),
                 darkTheme = current.darkTheme,

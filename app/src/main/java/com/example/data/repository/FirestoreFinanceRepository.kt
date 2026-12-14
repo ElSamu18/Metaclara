@@ -253,7 +253,7 @@ class FirestoreFinanceRepository(
                 ref.update(
                     mapOf(
                         "primaryCurrency" to primaryCurrency.trim().take(6).ifBlank { "USD" },
-                        "secondaryCurrency" to secondaryCurrency.trim().take(6).ifBlank { "MXN" },
+                        "secondaryCurrency" to secondaryCurrency.trim().take(6).ifBlank { "VES" },
                         "exchangeRate" to exchangeRate.coerceIn(0.0001, 100000000.0),
                         "dailyLimitPrimary" to dailyLimitPrimary.coerceIn(0.0, 10000000.0),
                         "darkTheme" to darkTheme,

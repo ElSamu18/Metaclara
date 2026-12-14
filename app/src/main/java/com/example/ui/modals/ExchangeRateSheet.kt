@@ -75,7 +75,7 @@ fun ExchangeRateSheet(
                 color = ext.textSecondary
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("USD", "USDT", "EUR").forEach { code ->
+                listOf("USD", "USDT").forEach { code ->
                     FilterChip(
                         selected = primaryCurr == code,
                         onClick = { primaryCurr = code },
@@ -93,13 +93,11 @@ fun ExchangeRateSheet(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("MXN", "VES", "COP", "ARS", "PEN", "CLP").forEach { code ->
-                    FilterChip(
-                        selected = secondaryCurr == code,
-                        onClick = { secondaryCurr = code },
-                        label = { Text(code) }
-                    )
-                }
+                FilterChip(
+                    selected = secondaryCurr == "VES",
+                    onClick = { secondaryCurr = "VES" },
+                    label = { Text("VES (Bolívares)") }
+                )
             }
 
             OutlinedTextField(

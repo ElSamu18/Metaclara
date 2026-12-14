@@ -66,7 +66,7 @@ class GeminiFinanceService {
                     properties = mapOf(
                         "title" to Schema.string(description = "Nombre corto del gasto o ingreso en español"),
                         "amount" to Schema.double(description = "Monto numérico positivo extraído tal cual aparece"),
-                        "currency" to Schema.string(description = "Código de moneda ISO como USD, MXN, VES, COP, EUR"),
+                        "currency" to Schema.string(description = "Código de moneda ISO: USD, USDT o VES (Bolívares)"),
                         "category" to Schema.string(description = "Categoría: Café y Snacks, Comida, Delivery, Transporte, Suscripciones, Vivienda y Servicios, Compras, Salud, Ingreso, Otros"),
                         "pocket_suggestion" to Schema.enumeration(
                             values = listOf("SAVINGS", "FIXED", "FREE", "RECEIVABLE"),

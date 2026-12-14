@@ -55,8 +55,8 @@ test("Owner can create, update, and list settings, pockets, transactions, goals,
     aliceDb.doc(`users/${ALICE_UID}/settings/preferences`).set({
       userId: ALICE_UID,
       primaryCurrency: "USD",
-      secondaryCurrency: "MXN",
-      exchangeRate: 20.15,
+      secondaryCurrency: "VES",
+      exchangeRate: 48.50,
       dailyLimitPrimary: 35.0,
       darkTheme: true,
       streakDays: 4,
@@ -68,7 +68,7 @@ test("Owner can create, update, and list settings, pockets, transactions, goals,
 
   await assertSucceeds(
     aliceDb.doc(`users/${ALICE_UID}/settings/preferences`).update({
-      exchangeRate: 20.30,
+      exchangeRate: 49.10,
       darkTheme: false,
       updatedAt: new Date(Date.now() - 1000),
     })
@@ -97,7 +97,7 @@ test("Owner can create, update, and list settings, pockets, transactions, goals,
       amountPrimary: 4.5,
       originalAmount: 4.5,
       originalCurrency: "USD",
-      exchangeRateUsed: 20.15,
+      exchangeRateUsed: 48.50,
       category: "Café y Snacks",
       pocketId: "pocket_free",
       pocketName: "Fondo Libre",

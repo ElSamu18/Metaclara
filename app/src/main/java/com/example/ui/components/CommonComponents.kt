@@ -50,10 +50,8 @@ import java.util.Locale
 
 fun formatCurrency(amount: Double, currencyCode: String): String {
     val symbol = when (currencyCode.uppercase()) {
-        "USD", "USDT", "MXN", "COP", "ARS" -> "$"
-        "EUR" -> "€"
+        "USD", "USDT" -> "$"
         "VES" -> "Bs."
-        "PEN" -> "S/"
         else -> ""
     }
     return String.format(Locale.US, "%s%,.2f", symbol, amount)
