@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
@@ -55,6 +56,7 @@ import com.example.R
 import com.example.data.model.RateOrigin
 import com.example.data.model.UserSettings
 import com.example.ui.theme.AmberAlert
+import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.viewmodel.RateSyncUiState
@@ -110,6 +112,7 @@ fun MetaClaraHeader(
     showGreetingAndStreak: Boolean,
     onEditExchangeRate: () -> Unit,
     onRefreshExchangeRate: () -> Unit,
+    onOpenSupport: () -> Unit,
     onToggleTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -134,9 +137,9 @@ fun MetaClaraHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        // Minimal fixed top bar: Logo MetaClara + Smart Exchange Rate Badge (with ↻) + Theme Icon
+        // Minimal fixed top bar: Logo MetaClara + Smart Exchange Rate Badge (with ↻) + Support + Theme Icon
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -146,9 +149,9 @@ fun MetaClaraHeader(
                 BrandLogo(
                     variant = BrandLogoVariant.ICON,
                     contentDescription = "Logo MetaClara",
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(26.dp)
                 )
-                Spacer(modifier = Modifier.width(7.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "MetaClara",
                     style = MaterialTheme.typography.titleSmall,
@@ -216,6 +219,21 @@ fun MetaClaraHeader(
                         modifier = Modifier
                             .size(19.dp)
                             .rotate(if (rateSyncState.isRefreshing) spinDegrees else 0f)
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenSupport,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("support_talent_header_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = "Apoyar el talento venezolano",
+                        tint = CoralDanger.copy(alpha = 0.92f),
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 

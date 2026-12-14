@@ -62,6 +62,7 @@ import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
 import com.example.ui.modals.ImpulseSimulatorSheet
 import com.example.ui.modals.IncomeSplitSheet
+import com.example.ui.modals.SupportTalentSheet
 import com.example.ui.screens.AhorroScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ResumenScreen
@@ -211,6 +212,7 @@ fun MetaClaraAppShell(
     var showSimulatorSheet by remember { mutableStateOf(false) }
     var showIncomeSplitSheet by remember { mutableStateOf(false) }
     var showExchangeRateSheet by remember { mutableStateOf(false) }
+    var showSupportSheet by remember { mutableStateOf(false) }
     var revisitingOnboarding by rememberSaveable { mutableStateOf(false) }
     var revisitPage by rememberSaveable { mutableIntStateOf(0) }
 
@@ -361,6 +363,7 @@ fun MetaClaraAppShell(
                                 showGreetingAndStreak = currentTab == MainTab.INICIO,
                                 onEditExchangeRate = { showExchangeRateSheet = true },
                                 onRefreshExchangeRate = { viewModel.refreshExchangeRatesManual() },
+                                onOpenSupport = { showSupportSheet = true },
                                 onToggleTheme = { viewModel.toggleTheme() }
                             )
 
@@ -419,6 +422,7 @@ fun MetaClaraAppShell(
                                         revisitPage = 0
                                         revisitingOnboarding = true
                                     },
+                                    onOpenSupport = { showSupportSheet = true },
                                     onShowMessage = { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     }
@@ -525,6 +529,12 @@ fun MetaClaraAppShell(
                                     viewModel.saveExchangeAndBudgetSettings(pCurr, sCurr, rate, limit)
                                 },
                                 onDismiss = { showExchangeRateSheet = false }
+                            )
+                        }
+
+                        if (showSupportSheet) {
+                            SupportTalentSheet(
+                                onDismiss = { showSupportSheet = false }
                             )
                         }
                     }
