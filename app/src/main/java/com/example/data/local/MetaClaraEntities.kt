@@ -3,6 +3,7 @@ package com.example.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.data.model.Challenge
+import com.example.data.model.DailyRate
 import com.example.data.model.Goal
 import com.example.data.model.Pocket
 import com.example.data.model.TransactionItem
@@ -15,6 +16,7 @@ data class UserSettingsEntity(
     val primaryCurrency: String = "USD",
     val secondaryCurrency: String = "VES",
     val exchangeRate: Double = 48.50,
+    val lastRateDate: String = "",
     val dailyLimitPrimary: Double = 40.0,
     val darkTheme: Boolean = true,
     val streakDays: Long = 0L,
@@ -28,11 +30,27 @@ data class UserSettingsEntity(
         primaryCurrency = primaryCurrency,
         secondaryCurrency = secondaryCurrency,
         exchangeRate = exchangeRate,
+        lastRateDate = lastRateDate,
         dailyLimitPrimary = dailyLimitPrimary,
         darkTheme = darkTheme,
         streakDays = streakDays,
         lastStreakDate = lastStreakDate,
         createdAtMillis = createdAtMillis,
+        updatedAtMillis = updatedAtMillis
+    )
+}
+
+@Entity(tableName = "daily_rates", primaryKeys = ["userId", "dateIso"])
+data class DailyRateEntity(
+    val userId: String,
+    val dateIso: String,
+    val rate: Double,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+) {
+    fun toDomain() = DailyRate(
+        dateIso = dateIso,
+        userId = userId,
+        rate = rate,
         updatedAtMillis = updatedAtMillis
     )
 }
@@ -75,6 +93,9 @@ data class TransactionEntity(
     val title: String,
     val kind: String,
     val amountPrimary: Double,
+    val montoUsd: Double = amountPrimary,
+    val montoBs: Double = 0.0,
+    val tasaAplicada: Double = 1.0,
     val originalAmount: Double,
     val originalCurrency: String,
     val exchangeRateUsed: Double,
@@ -95,6 +116,9 @@ data class TransactionEntity(
         title = title,
         kind = kind,
         amountPrimary = amountPrimary,
+        montoUsd = if (montoUsd > 0.0) montoUsd else amountPrimary,
+        montoBs = montoBs,
+        tasaAplicada = if (tasaAplicada > 0.0) tasaAplicada else exchangeRateUsed,
         originalAmount = originalAmount,
         originalCurrency = originalCurrency,
         exchangeRateUsed = exchangeRateUsed,
@@ -181,11 +205,19 @@ fun UserSettings.toEntity() = UserSettingsEntity(
     primaryCurrency = primaryCurrency,
     secondaryCurrency = secondaryCurrency,
     exchangeRate = exchangeRate,
+    lastRateDate = lastRateDate,
     dailyLimitPrimary = dailyLimitPrimary,
     darkTheme = darkTheme,
     streakDays = streakDays,
     lastStreakDate = lastStreakDate,
     createdAtMillis = createdAtMillis,
+    updatedAtMillis = updatedAtMillis
+)
+
+fun DailyRate.toEntity() = DailyRateEntity(
+    userId = userId,
+    dateIso = dateIso,
+    rate = rate,
     updatedAtMillis = updatedAtMillis
 )
 
@@ -210,9 +242,12 @@ fun TransactionItem.toEntity() = TransactionEntity(
     title = title,
     kind = kind,
     amountPrimary = amountPrimary,
+    montoUsd = frozenUsd,
+    montoBs = frozenBs,
+    tasaAplicada = frozenRate,
     originalAmount = originalAmount,
     originalCurrency = originalCurrency,
-    exchangeRateUsed = exchangeRateUsed,
+    exchangeRateUsed = frozenRate,
     category = category,
     pocketId = pocketId,
     pocketName = pocketName,

@@ -66,6 +66,7 @@ import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.viewmodel.MetaClaraDashboardState
+import com.example.util.ExactCurrencyMath
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,11 +88,11 @@ fun HomeScreen(
     val todayExpenses = remember(state.transactions, todayIso) {
         state.transactions.filter { it.kindEnum == TxKind.EXPENSE && it.dateIso == todayIso }
     }
-    val todaySpentPrimary = todayExpenses.sumOf { it.amountPrimary }
+    val todaySpentPrimary = ExactCurrencyMath.sumAmounts(todayExpenses.map { it.frozenUsd })
     val todayAntCount = todayExpenses.count { it.antExpense }
     val isOverDailyLimit = todaySpentPrimary > settings.dailyLimitPrimary && settings.dailyLimitPrimary > 0.0
 
-    val secondaryEquivalent = state.availableTodayPrimary * settings.exchangeRate
+    val secondaryEquivalent = ExactCurrencyMath.convertUsdToBs(state.availableTodayPrimary, settings.exchangeRate)
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -504,18 +505,16 @@ fun TransactionRowCard(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "$sign${formatCurrency(tx.amountPrimary, primaryCurrency)}",
+                    text = "$sign${formatCurrency(tx.frozenUsd, primaryCurrency)}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = amountColor
                 )
-                if (!tx.originalCurrency.equals(primaryCurrency, ignoreCase = true)) {
-                    Text(
-                        text = "${formatCurrency(tx.originalAmount, tx.originalCurrency)} ${tx.originalCurrency}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.textSecondary
-                    )
-                }
+                Text(
+                    text = "${formatCurrency(tx.frozenBs, "VES")} · ${String.format(Locale.US, "%.2f", tx.frozenRate)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ext.textSecondary
+                )
             }
 
             if (onDelete != null) {

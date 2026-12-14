@@ -18,7 +18,7 @@ object CsvExportHelper {
             val sb = StringBuilder()
             // UTF-8 BOM for clean Excel / Google Sheets Spanish accent rendering
             sb.append("\uFEFF")
-            sb.append("Fecha,Hora,Tipo,Titulo,Categoria,Bolsillo,Monto_${primaryCurrency},Monto_Original,Moneda_Original,Tasa,Gasto_Hormiga,Origen,Referencia\n")
+            sb.append("Fecha,Hora,Tipo,Titulo,Categoria,Bolsillo,Monto_${primaryCurrency},Monto_Bs,Tasa_Aplicada,Monto_Original,Moneda_Original,Gasto_Hormiga,Origen,Referencia\n")
             transactions.forEach { tx ->
                 sb.append(
                     listOf(
@@ -28,10 +28,11 @@ object CsvExportHelper {
                         escapeCsv(tx.title),
                         escapeCsv(tx.category),
                         escapeCsv(tx.pocketName),
-                        String.format(java.util.Locale.US, "%.2f", tx.amountPrimary),
+                        String.format(java.util.Locale.US, "%.2f", tx.frozenUsd),
+                        String.format(java.util.Locale.US, "%.2f", tx.frozenBs),
+                        String.format(java.util.Locale.US, "%.4f", tx.frozenRate),
                         String.format(java.util.Locale.US, "%.2f", tx.originalAmount),
                         escapeCsv(tx.originalCurrency),
-                        String.format(java.util.Locale.US, "%.4f", tx.exchangeRateUsed),
                         if (tx.antExpense) "Si" else "No",
                         escapeCsv(tx.sourceEnum.labelEs),
                         escapeCsv(tx.merchantRef.orEmpty())

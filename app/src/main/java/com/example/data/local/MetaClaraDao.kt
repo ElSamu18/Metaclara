@@ -19,6 +19,15 @@ interface MetaClaraDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSettings(settings: UserSettingsEntity)
 
+    @Query("SELECT * FROM daily_rates WHERE userId = :userId ORDER BY dateIso DESC")
+    fun observeDailyRates(userId: String): Flow<List<DailyRateEntity>>
+
+    @Query("SELECT * FROM daily_rates WHERE userId = :userId AND dateIso <= :dateIso ORDER BY dateIso DESC LIMIT 1")
+    suspend fun getEffectiveRateForDate(userId: String, dateIso: String): DailyRateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDailyRate(rate: DailyRateEntity)
+
     @Query("SELECT * FROM pockets WHERE userId = :userId ORDER BY createdAtMillis ASC")
     fun observePockets(userId: String): Flow<List<PocketEntity>>
 
@@ -188,6 +197,9 @@ interface MetaClaraDao {
     @Query("DELETE FROM challenges WHERE userId = :userId")
     suspend fun clearChallenges(userId: String)
 
+    @Query("DELETE FROM daily_rates WHERE userId = :userId")
+    suspend fun clearDailyRates(userId: String)
+
     @Transaction
     suspend fun clearAllUserData(userId: String) {
         clearSettings(userId)
@@ -195,5 +207,6 @@ interface MetaClaraDao {
         clearTransactions(userId)
         clearGoals(userId)
         clearChallenges(userId)
+        clearDailyRates(userId)
     }
 }

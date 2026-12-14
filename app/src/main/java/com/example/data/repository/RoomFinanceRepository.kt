@@ -1,10 +1,12 @@
 package com.example.data.repository
 
+import com.example.data.local.DailyRateEntity
 import com.example.data.local.MetaClaraDao
 import com.example.data.local.UserSettingsEntity
 import com.example.data.local.toEntity
 import com.example.data.model.Challenge
 import com.example.data.model.ChallengeStatus
+import com.example.data.model.DailyRate
 import com.example.data.model.Goal
 import com.example.data.model.LocalProfile
 import com.example.data.model.Pocket
@@ -13,6 +15,7 @@ import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.data.model.TxSource
 import com.example.data.model.UserSettings
+import com.example.util.ExactCurrencyMath
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.text.SimpleDateFormat
@@ -38,9 +41,13 @@ class RoomFinanceRepository(
                 primaryCurrency = localProfile.preferredPrimaryCurrency,
                 secondaryCurrency = "VES",
                 exchangeRate = localProfile.initialExchangeRate,
+                lastRateDate = todayIso(),
                 dailyLimitPrimary = localProfile.initialDailyLimit
             )
         }
+
+    override fun observeRateHistory(userId: String): Flow<List<DailyRate>> =
+        dao.observeDailyRates(userId).map { list -> list.map { it.toDomain() } }
 
     override fun observePockets(userId: String): Flow<List<Pocket>> =
         dao.observePockets(userId).map { list -> list.map { it.toDomain() } }
@@ -56,6 +63,8 @@ class RoomFinanceRepository(
 
     override suspend fun ensureSeeded(userId: String): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
+        val today = todayIso()
+        val initialRate = ExactCurrencyMath.roundRate(localProfile.initialExchangeRate)
         if (dao.getSettingsOnce(userId) == null) {
             dao.upsertSettings(
                 UserSettingsEntity(
@@ -63,12 +72,21 @@ class RoomFinanceRepository(
                     id = "preferences",
                     primaryCurrency = localProfile.preferredPrimaryCurrency.ifBlank { "USD" },
                     secondaryCurrency = "VES",
-                    exchangeRate = localProfile.initialExchangeRate.coerceAtLeast(0.01),
+                    exchangeRate = initialRate,
+                    lastRateDate = today,
                     dailyLimitPrimary = localProfile.initialDailyLimit.coerceAtLeast(1.0),
                     darkTheme = true,
                     streakDays = 0L,
-                    lastStreakDate = todayIso(),
+                    lastStreakDate = today,
                     createdAtMillis = now,
+                    updatedAtMillis = now
+                )
+            )
+            dao.upsertDailyRate(
+                DailyRateEntity(
+                    userId = userId,
+                    dateIso = today,
+                    rate = initialRate,
                     updatedAtMillis = now
                 )
             )
@@ -138,6 +156,7 @@ class RoomFinanceRepository(
         primaryCurrency: String,
         secondaryCurrency: String,
         exchangeRate: Double,
+        lastRateDate: String,
         dailyLimitPrimary: Double,
         darkTheme: Boolean,
         streakDays: Long,
@@ -145,19 +164,36 @@ class RoomFinanceRepository(
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
         val existing = dao.getSettingsOnce(userId)
+        val safeRate = ExactCurrencyMath.roundRate(exchangeRate)
         dao.upsertSettings(
             UserSettingsEntity(
                 userId = userId,
                 id = "preferences",
                 primaryCurrency = primaryCurrency.trim().take(6).ifBlank { "USD" },
                 secondaryCurrency = secondaryCurrency.trim().take(6).ifBlank { "VES" },
-                exchangeRate = exchangeRate.coerceIn(0.01, 100000000.0),
+                exchangeRate = safeRate,
+                lastRateDate = lastRateDate.take(20).ifBlank { todayIso() },
                 dailyLimitPrimary = dailyLimitPrimary.coerceIn(0.0, 10000000.0),
                 darkTheme = darkTheme,
                 streakDays = streakDays.coerceIn(0L, 36500L),
                 lastStreakDate = lastStreakDate.take(20).ifBlank { todayIso() },
                 createdAtMillis = existing?.createdAtMillis ?: now,
                 updatedAtMillis = now
+            )
+        )
+    }
+
+    override suspend fun recordDailyRate(
+        userId: String,
+        dateIso: String,
+        rate: Double
+    ): Result<Unit> = runCatching {
+        dao.upsertDailyRate(
+            DailyRateEntity(
+                userId = userId,
+                dateIso = dateIso,
+                rate = ExactCurrencyMath.roundRate(rate),
+                updatedAtMillis = System.currentTimeMillis()
             )
         )
     }
@@ -169,13 +205,19 @@ class RoomFinanceRepository(
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
         val txId = tx.id.ifBlank { "tx_${UUID.randomUUID().toString().take(8)}" }
+        val frozenUsd = tx.frozenUsd
         val delta = when (tx.kindEnum) {
-            TxKind.EXPENSE -> if (pocket.kindEnum == PocketKind.RECEIVABLE) tx.amountPrimary else -tx.amountPrimary
-            TxKind.INCOME, TxKind.REPAYMENT -> tx.amountPrimary
+            TxKind.EXPENSE -> if (pocket.kindEnum == PocketKind.RECEIVABLE) frozenUsd else -frozenUsd
+            TxKind.INCOME, TxKind.REPAYMENT -> frozenUsd
         }
         val stored = tx.copy(
             id = txId,
             userId = userId,
+            amountPrimary = frozenUsd,
+            montoUsd = frozenUsd,
+            montoBs = tx.frozenBs,
+            tasaAplicada = tx.frozenRate,
+            exchangeRateUsed = tx.frozenRate,
             pocketId = pocket.id,
             pocketName = pocket.name,
             createdAtMillis = now,
@@ -196,18 +238,24 @@ class RoomFinanceRepository(
         allocations: List<Pair<Pocket, Double>>
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
+        val safeRate = ExactCurrencyMath.roundRate(exchangeRateUsed)
         val active = allocations.filter { it.second > 0.0 }
-        val txs = active.mapIndexed { idx, (pocket, sharePrimary) ->
-            val shareOrig = if (totalPrimary > 0.0) originalAmount * (sharePrimary / totalPrimary) else sharePrimary
+        val txs = active.mapIndexed { idx, (pocket, shareUsd) ->
+            val cleanUsd = ExactCurrencyMath.roundMoney(shareUsd)
+            val cleanBs = ExactCurrencyMath.convertUsdToBs(cleanUsd, safeRate)
+            val shareOrig = if (originalCurrency.equals("VES", ignoreCase = true)) cleanBs else cleanUsd
             TransactionItem(
                 id = "tx_${UUID.randomUUID().toString().take(8)}",
                 userId = userId,
                 title = "$title → ${pocket.name}",
                 kind = TxKind.INCOME.name,
-                amountPrimary = sharePrimary,
+                amountPrimary = cleanUsd,
+                montoUsd = cleanUsd,
+                montoBs = cleanBs,
+                tasaAplicada = safeRate,
                 originalAmount = shareOrig,
                 originalCurrency = originalCurrency,
-                exchangeRateUsed = exchangeRateUsed,
+                exchangeRateUsed = safeRate,
                 category = "Ingreso",
                 pocketId = pocket.id,
                 pocketName = pocket.name,
@@ -219,7 +267,7 @@ class RoomFinanceRepository(
                 updatedAtMillis = now + idx
             ).toEntity()
         }
-        val increments = active.map { (pocket, share) -> pocket.id to share }
+        val increments = active.map { (pocket, share) -> pocket.id to ExactCurrencyMath.roundMoney(share) }
         dao.distributeIncomeAtomically(txs, increments)
     }
 
@@ -244,17 +292,22 @@ class RoomFinanceRepository(
         hourOfDay: Long
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
-        val amount = pocket.balancePrimary.coerceAtLeast(0.0)
-        val repaymentTx = if (amount > 0.0 && targetPocket != null) {
+        val amountUsd = ExactCurrencyMath.roundMoney(pocket.balancePrimary.coerceAtLeast(0.0))
+        val safeRate = ExactCurrencyMath.roundRate(exchangeRateUsed)
+        val amountBs = ExactCurrencyMath.convertUsdToBs(amountUsd, safeRate)
+        val repaymentTx = if (amountUsd > 0.0 && targetPocket != null) {
             TransactionItem(
                 id = "tx_${UUID.randomUUID().toString().take(8)}",
                 userId = userId,
                 title = "Cobro: ${pocket.debtorName ?: pocket.name}",
                 kind = TxKind.REPAYMENT.name,
-                amountPrimary = amount,
-                originalAmount = amount,
+                amountPrimary = amountUsd,
+                montoUsd = amountUsd,
+                montoBs = amountBs,
+                tasaAplicada = safeRate,
+                originalAmount = amountUsd,
                 originalCurrency = primaryCurrency,
-                exchangeRateUsed = exchangeRateUsed,
+                exchangeRateUsed = safeRate,
                 category = "Por Cobrar",
                 pocketId = targetPocket.id,
                 pocketName = targetPocket.name,
@@ -270,7 +323,7 @@ class RoomFinanceRepository(
         dao.settleReceivableAtomically(
             receivableId = pocket.id,
             targetPocketId = targetPocket?.id,
-            settledAmount = amount,
+            settledAmount = amountUsd,
             repaymentTx = repaymentTx
         )
     }
@@ -292,7 +345,7 @@ class RoomFinanceRepository(
         amountPrimary: Double
     ): Result<Unit> = runCatching {
         val current = dao.getGoalById(goal.id) ?: goal.toEntity()
-        val newSaved = current.savedPrimary + amountPrimary
+        val newSaved = ExactCurrencyMath.sumAmounts(listOf(current.savedPrimary, amountPrimary))
         dao.upsertGoal(
             current.copy(
                 savedPrimary = newSaved,
@@ -337,10 +390,11 @@ class RoomFinanceRepository(
         tx: TransactionItem,
         pocket: Pocket?
     ): Result<Unit> = runCatching {
+        val revertAmount = tx.frozenUsd
         val revertDelta = if (pocket != null) {
             when (tx.kindEnum) {
-                TxKind.EXPENSE -> if (pocket.kindEnum == PocketKind.RECEIVABLE) -tx.amountPrimary else tx.amountPrimary
-                TxKind.INCOME, TxKind.REPAYMENT -> -tx.amountPrimary
+                TxKind.EXPENSE -> if (pocket.kindEnum == PocketKind.RECEIVABLE) -revertAmount else revertAmount
+                TxKind.INCOME, TxKind.REPAYMENT -> -revertAmount
             }
         } else 0.0
         dao.deleteTransactionAndRevertPocket(tx.id, pocket?.id, revertDelta)

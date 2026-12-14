@@ -83,7 +83,12 @@ import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.viewmodel.CaptureAiState
+import com.example.util.ExactCurrencyMath
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private enum class CaptureTab(val label: String) {
     TEXT("Texto"),
@@ -92,17 +97,27 @@ private enum class CaptureTab(val label: String) {
     MANUAL("Manual")
 }
 
+private fun shiftDateIso(daysOffset: Int): String {
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val cal = Calendar.getInstance().apply {
+        time = Date()
+        add(Calendar.DAY_OF_YEAR, daysOffset)
+    }
+    return fmt.format(cal.time)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CaptureSheet(
     settings: UserSettings,
     pockets: List<Pocket>,
     captureState: CaptureAiState,
+    resolveRateForDate: (String) -> Double,
     onAnalyzeText: (String) -> Unit,
     onAnalyzeVoiceText: (String) -> Unit,
     onAnalyzeImage: (Bitmap) -> Unit,
     onConfirmAiItems: (List<Pair<ParsedCaptureItem, Pocket>>, TxSource) -> Unit,
-    onSaveManual: (String, Double, String, String, Pocket, Boolean, TxKind) -> Unit,
+    onSaveManual: (String, Double, String, String, Pocket, Boolean, TxKind, String) -> Unit,
     onResetAiState: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -156,6 +171,8 @@ fun CaptureSheet(
                     source = captureState.source,
                     pockets = pockets,
                     primaryCurrency = settings.primaryCurrency,
+                    secondaryCurrency = settings.secondaryCurrency,
+                    resolveRateForDate = resolveRateForDate,
                     onCancel = onResetAiState,
                     onConfirmAll = { edited ->
                         onConfirmAiItems(edited, captureState.source)
@@ -188,6 +205,7 @@ fun CaptureSheet(
                     CaptureTab.MANUAL -> ManualCaptureSection(
                         settings = settings,
                         pockets = pockets,
+                        resolveRateForDate = resolveRateForDate,
                         onSaveManual = onSaveManual
                     )
                 }
@@ -475,10 +493,14 @@ private fun ConfirmExtractedItemsSection(
     source: TxSource,
     pockets: List<Pocket>,
     primaryCurrency: String,
+    secondaryCurrency: String,
+    resolveRateForDate: (String) -> Double,
     onCancel: () -> Unit,
     onConfirmAll: (List<Pair<ParsedCaptureItem, Pocket>>) -> Unit
 ) {
     val ext = LocalExtendedColors.current
+    val todayIso = remember { shiftDateIso(0) }
+    val yesterdayIso = remember { shiftDateIso(-1) }
     val editableItems = remember(items) {
         mutableStateListOf<Pair<ParsedCaptureItem, Pocket>>().apply {
             items.forEach { parsed ->
@@ -498,6 +520,7 @@ private fun ConfirmExtractedItemsSection(
         )
 
         editableItems.forEachIndexed { index, (item, pocket) ->
+            val appliedRate = resolveRateForDate(item.dateIso)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = ext.surfaceElevated,
@@ -526,7 +549,7 @@ private fun ConfirmExtractedItemsSection(
                         OutlinedTextField(
                             value = item.convertedAmountPrimary.toString(),
                             onValueChange = { raw ->
-                                val parsedAmt = raw.toDoubleOrNull()
+                                val parsedAmt = raw.replace(',', '.').toDoubleOrNull()
                                 if (parsedAmt != null) {
                                     editableItems[index] = item.copy(convertedAmountPrimary = parsedAmt) to pocket
                                 }
@@ -549,6 +572,38 @@ private fun ConfirmExtractedItemsSection(
                                 }
                             )
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(todayIso to "Hoy", yesterdayIso to "Ayer").forEach { (iso, label) ->
+                            FilterChip(
+                                selected = item.dateIso == iso,
+                                onClick = {
+                                    val newRate = resolveRateForDate(iso)
+                                    val isSecondary = item.currency.equals(secondaryCurrency, true) ||
+                                        item.currency.equals("VES", true)
+                                    val updatedPrimary = if (isSecondary) {
+                                        ExactCurrencyMath.convertBsToUsd(item.amount, newRate).coerceAtLeast(0.01)
+                                    } else {
+                                        item.convertedAmountPrimary
+                                    }
+                                    editableItems[index] = item.copy(
+                                        dateIso = iso,
+                                        convertedAmountPrimary = updatedPrimary
+                                    ) to pocket
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                        Text(
+                            text = "Tasa: ${String.format(Locale.US, "%.2f", appliedRate)} Bs.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldPrimary
+                        )
                     }
 
                     Row(
@@ -606,11 +661,17 @@ private fun ConfirmExtractedItemsSection(
 private fun ManualCaptureSection(
     settings: UserSettings,
     pockets: List<Pocket>,
-    onSaveManual: (String, Double, String, String, Pocket, Boolean, TxKind) -> Unit
+    resolveRateForDate: (String) -> Double,
+    onSaveManual: (String, Double, String, String, Pocket, Boolean, TxKind, String) -> Unit
 ) {
+    val ext = LocalExtendedColors.current
+    val todayIso = remember { shiftDateIso(0) }
+    val yesterdayIso = remember { shiftDateIso(-1) }
+
     var title by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
     var useSecondary by remember { mutableStateOf(false) }
+    var selectedDateIso by remember { mutableStateOf(todayIso) }
     var category by remember { mutableStateOf("Comida") }
     var isAnt by remember { mutableStateOf(false) }
     var selectedPocket by remember(pockets) {
@@ -618,6 +679,18 @@ private fun ManualCaptureSection(
     }
 
     val currency = if (useSecondary) settings.secondaryCurrency else settings.primaryCurrency
+    val appliedRate = resolveRateForDate(selectedDateIso)
+    val parsedAmount = amountText.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
+    val previewUsd = if (useSecondary && parsedAmount > 0.0) {
+        ExactCurrencyMath.convertBsToUsd(parsedAmount, appliedRate)
+    } else {
+        ExactCurrencyMath.roundMoney(parsedAmount)
+    }
+    val previewBs = if (!useSecondary && parsedAmount > 0.0) {
+        ExactCurrencyMath.convertUsdToBs(parsedAmount, appliedRate)
+    } else {
+        ExactCurrencyMath.roundMoney(parsedAmount)
+    }
     val categories = listOf("Comida", "Café y Snacks", "Transporte", "Delivery", "Suscripciones", "Compras", "Salud")
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -646,6 +719,37 @@ private fun ManualCaptureSection(
                 selected = useSecondary,
                 onClick = { useSecondary = true },
                 label = { Text(settings.secondaryCurrency) }
+            )
+        }
+
+        // Date selector (Hoy / Ayer) + automatic historical rate preview
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = selectedDateIso == todayIso,
+                onClick = { selectedDateIso = todayIso },
+                label = { Text("Hoy") }
+            )
+            FilterChip(
+                selected = selectedDateIso == yesterdayIso,
+                onClick = { selectedDateIso = yesterdayIso },
+                label = { Text("Ayer") }
+            )
+            Text(
+                text = "Tasa ${selectedDateIso}: ${String.format(Locale.US, "%.2f", appliedRate)} Bs.",
+                style = MaterialTheme.typography.labelMedium,
+                color = EmeraldPrimary
+            )
+        }
+
+        if (parsedAmount > 0.0) {
+            Text(
+                text = "Se guardará congelado: ${formatCurrency(previewUsd, settings.primaryCurrency)} = ${formatCurrency(previewBs, settings.secondaryCurrency)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = ext.textSecondary
             )
         }
 
@@ -688,13 +792,12 @@ private fun ManualCaptureSection(
 
         Button(
             onClick = {
-                val amt = amountText.toDoubleOrNull() ?: 0.0
                 val pocket = selectedPocket
-                if (title.isNotBlank() && amt > 0.0 && pocket != null) {
-                    onSaveManual(title.trim(), amt, currency, category, pocket, isAnt, TxKind.EXPENSE)
+                if (title.isNotBlank() && parsedAmount > 0.0 && pocket != null) {
+                    onSaveManual(title.trim(), parsedAmount, currency, category, pocket, isAnt, TxKind.EXPENSE, selectedDateIso)
                 }
             },
-            enabled = title.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) > 0.0 && selectedPocket != null,
+            enabled = title.isNotBlank() && parsedAmount > 0.0 && selectedPocket != null,
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
             modifier = Modifier

@@ -202,7 +202,7 @@ fun AuditorScreen(
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "• Tus 3 principales fugas de dinero (horarios y categorías críticas).\n• Gráfico exacto calculado con ejecución de código Python.\n• 1 micro-reto semanal accionable adaptado a tus hábitos.",
+                                    text = "• Tus 3 principales fugas de dinero (horarios y categorías críticas).\n• Totales exactos con precisión decimal e historial de tasas diarias.\n• 1 micro-reto semanal accionable adaptado a tus hábitos.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = ext.textSecondary
                                 )

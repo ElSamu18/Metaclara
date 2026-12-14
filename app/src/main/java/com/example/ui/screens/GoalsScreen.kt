@@ -67,6 +67,7 @@ import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.viewmodel.MetaClaraDashboardState
+import com.example.util.ExactCurrencyMath
 import kotlinx.coroutines.delay
 
 @Composable
@@ -259,7 +260,7 @@ fun GoalsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "≈ ${formatCurrency(goal.savedPrimary * settings.exchangeRate, settings.secondaryCurrency)} ${settings.secondaryCurrency}",
+                                    text = "≈ ${formatCurrency(ExactCurrencyMath.convertUsdToBs(goal.savedPrimary, settings.exchangeRate), settings.secondaryCurrency)} ${settings.secondaryCurrency}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ext.textSecondary
                                 )

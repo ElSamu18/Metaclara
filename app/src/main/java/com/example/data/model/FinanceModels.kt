@@ -64,11 +64,19 @@ data class UserSettings(
     val primaryCurrency: String = "USD",
     val secondaryCurrency: String = "VES",
     val exchangeRate: Double = 48.50,
+    val lastRateDate: String = "",
     val dailyLimitPrimary: Double = 40.0,
     val darkTheme: Boolean = true,
     val streakDays: Long = 0L,
     val lastStreakDate: String = "2026-12-13",
     val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class DailyRate(
+    val dateIso: String,
+    val userId: String = "",
+    val rate: Double,
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -96,6 +104,9 @@ data class TransactionItem(
     val title: String = "",
     val kind: String = TxKind.EXPENSE.name,
     val amountPrimary: Double = 0.0,
+    val montoUsd: Double = 0.0,
+    val montoBs: Double = 0.0,
+    val tasaAplicada: Double = 1.0,
     val originalAmount: Double = 0.0,
     val originalCurrency: String = "USD",
     val exchangeRateUsed: Double = 1.0,
@@ -115,6 +126,17 @@ data class TransactionItem(
 
     val sourceEnum: TxSource
         get() = safeEnumValue(source, TxSource.MANUAL)
+
+    /** Immutable historical USD value frozen at transaction creation. */
+    val frozenUsd: Double
+        get() = if (montoUsd > 0.0) montoUsd else amountPrimary
+
+    /** Immutable historical Bs. value frozen at transaction creation. */
+    val frozenBs: Double
+        get() = if (montoBs > 0.0) montoBs else amountPrimary * tasaAplicada.coerceAtLeast(0.01)
+
+    val frozenRate: Double
+        get() = if (tasaAplicada > 0.0) tasaAplicada else exchangeRateUsed
 }
 
 data class Goal(

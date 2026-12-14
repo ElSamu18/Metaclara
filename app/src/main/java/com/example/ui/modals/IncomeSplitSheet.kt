@@ -51,14 +51,29 @@ import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
+import com.example.util.ExactCurrencyMath
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
+
+private fun incomeShiftDateIso(daysOffset: Int): String {
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val cal = Calendar.getInstance().apply {
+        time = Date()
+        add(Calendar.DAY_OF_YEAR, daysOffset)
+    }
+    return fmt.format(cal.time)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IncomeSplitSheet(
     settings: UserSettings,
     pockets: List<Pocket>,
-    onConfirmSplit: (String, Double, String, Map<String, Int>) -> Unit,
+    resolveRateForDate: (String) -> Double,
+    onConfirmSplit: (String, Double, String, Map<String, Int>, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val ext = LocalExtendedColors.current
@@ -66,10 +81,13 @@ fun IncomeSplitSheet(
     val splitPockets = remember(pockets) {
         pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }
     }
+    val todayIso = remember { incomeShiftDateIso(0) }
+    val yesterdayIso = remember { incomeShiftDateIso(-1) }
 
     var title by remember { mutableStateOf("Ingreso") }
     var amountText by remember { mutableStateOf("500") }
     var useSecondary by remember { mutableStateOf(false) }
+    var selectedDateIso by remember { mutableStateOf(todayIso) }
 
     val percentages = remember(splitPockets) {
         mutableStateMapOf<String, Int>().apply {
@@ -86,11 +104,12 @@ fun IncomeSplitSheet(
     }
 
     val activeCurrency = if (useSecondary) settings.secondaryCurrency else settings.primaryCurrency
-    val rawAmount = amountText.toDoubleOrNull() ?: 0.0
+    val appliedRate = resolveRateForDate(selectedDateIso)
+    val rawAmount = amountText.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
     val amountPrimary = if (useSecondary) {
-        rawAmount / settings.exchangeRate.coerceAtLeast(0.01)
+        ExactCurrencyMath.convertBsToUsd(rawAmount, appliedRate)
     } else {
-        rawAmount
+        ExactCurrencyMath.roundMoney(rawAmount)
     }
     val totalPercent = splitPockets.sumOf { percentages[it.id] ?: 0 }
 
@@ -151,6 +170,28 @@ fun IncomeSplitSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = selectedDateIso == todayIso,
+                    onClick = { selectedDateIso = todayIso },
+                    label = { Text("Hoy") }
+                )
+                FilterChip(
+                    selected = selectedDateIso == yesterdayIso,
+                    onClick = { selectedDateIso = yesterdayIso },
+                    label = { Text("Ayer") }
+                )
+                Text(
+                    text = "Tasa $selectedDateIso: ${String.format(Locale.US, "%.2f", appliedRate)} Bs.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EmeraldPrimary
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -176,7 +217,10 @@ fun IncomeSplitSheet(
 
             splitPockets.forEach { pocket ->
                 val pct = percentages[pocket.id] ?: 0
-                val sharePrimary = amountPrimary * pct / 100.0
+                val sharePrimary = ExactCurrencyMath.divide(
+                    ExactCurrencyMath.multiply(amountPrimary, pct.toDouble()),
+                    100.0
+                )
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = ext.surfaceElevated,
@@ -224,7 +268,7 @@ fun IncomeSplitSheet(
             Button(
                 onClick = {
                     if (rawAmount > 0.0 && totalPercent == 100) {
-                        onConfirmSplit(title.trim(), rawAmount, activeCurrency, percentages.toMap())
+                        onConfirmSplit(title.trim(), rawAmount, activeCurrency, percentages.toMap(), selectedDateIso)
                     }
                 },
                 enabled = rawAmount > 0.0 && totalPercent == 100,

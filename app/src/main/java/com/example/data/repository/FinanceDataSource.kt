@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.model.Challenge
 import com.example.data.model.ChallengeStatus
+import com.example.data.model.DailyRate
 import com.example.data.model.Goal
 import com.example.data.model.Pocket
 import com.example.data.model.TransactionItem
@@ -12,6 +13,7 @@ interface FinanceDataSource {
     val ownerDisplayName: String
 
     fun observeSettings(userId: String): Flow<UserSettings>
+    fun observeRateHistory(userId: String): Flow<List<DailyRate>>
     fun observePockets(userId: String): Flow<List<Pocket>>
     fun observeTransactions(userId: String): Flow<List<TransactionItem>>
     fun observeGoals(userId: String): Flow<List<Goal>>
@@ -24,10 +26,17 @@ interface FinanceDataSource {
         primaryCurrency: String,
         secondaryCurrency: String,
         exchangeRate: Double,
+        lastRateDate: String,
         dailyLimitPrimary: Double,
         darkTheme: Boolean,
         streakDays: Long,
         lastStreakDate: String
+    ): Result<Unit>
+
+    suspend fun recordDailyRate(
+        userId: String,
+        dateIso: String,
+        rate: Double
     ): Result<Unit>
 
     suspend fun addTransactionAndAdjustPocket(

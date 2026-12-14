@@ -50,6 +50,7 @@ import com.example.ui.components.MainTab
 import com.example.ui.components.MetaClaraBottomBar
 import com.example.ui.components.MetaClaraHeader
 import com.example.ui.modals.CaptureSheet
+import com.example.ui.modals.DailyRatePromptDialog
 import com.example.ui.modals.ExchangeRateSheet
 import com.example.ui.modals.ImpulseSimulatorSheet
 import com.example.ui.modals.IncomeSplitSheet
@@ -65,6 +66,9 @@ import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.ui.viewmodel.MetaClaraViewModel
 import com.example.ui.viewmodel.StreamUiState
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -196,6 +200,7 @@ fun MetaClaraAppShell(
     var showSimulatorSheet by remember { mutableStateOf(false) }
     var showIncomeSplitSheet by remember { mutableStateOf(false) }
     var showExchangeRateSheet by remember { mutableStateOf(false) }
+    val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
 
     if (currentTab != MainTab.INICIO) {
         BackHandler {
@@ -354,6 +359,7 @@ fun MetaClaraAppShell(
                                 settings = data.settings,
                                 pockets = data.pockets,
                                 captureState = captureAiState,
+                                resolveRateForDate = { dateIso -> data.resolveRateForDate(dateIso) },
                                 onAnalyzeText = { viewModel.analyzeNaturalText(it) },
                                 onAnalyzeVoiceText = { viewModel.analyzeVoiceText(it) },
                                 onAnalyzeImage = { viewModel.analyzeReceiptImage(it) },
@@ -362,9 +368,9 @@ fun MetaClaraAppShell(
                                         showCaptureSheet = false
                                     }
                                 },
-                                onSaveManual = { title, amt, curr, cat, pocket, isAnt, kind ->
+                                onSaveManual = { title, amt, curr, cat, pocket, isAnt, kind, dateIso ->
                                     viewModel.saveManualTransaction(
-                                        title, amt, curr, cat, pocket, isAnt, kind
+                                        title, amt, curr, cat, pocket, isAnt, kind, dateIso
                                     ) { showCaptureSheet = false }
                                 },
                                 onResetAiState = { viewModel.resetCaptureState() },
@@ -395,8 +401,9 @@ fun MetaClaraAppShell(
                             IncomeSplitSheet(
                                 settings = data.settings,
                                 pockets = data.pockets,
-                                onConfirmSplit = { title, amt, curr, pcts ->
-                                    viewModel.distributeIncome(title, amt, curr, pcts) {
+                                resolveRateForDate = { dateIso -> data.resolveRateForDate(dateIso) },
+                                onConfirmSplit = { title, amt, curr, pcts, dateIso ->
+                                    viewModel.distributeIncome(title, amt, curr, pcts, dateIso) {
                                         showIncomeSplitSheet = false
                                     }
                                 },
@@ -407,10 +414,21 @@ fun MetaClaraAppShell(
                         if (showExchangeRateSheet) {
                             ExchangeRateSheet(
                                 settings = data.settings,
+                                rateHistory = data.rateHistory,
                                 onSave = { pCurr, sCurr, rate, limit ->
                                     viewModel.saveExchangeAndBudgetSettings(pCurr, sCurr, rate, limit)
                                 },
                                 onDismiss = { showExchangeRateSheet = false }
+                            )
+                        }
+
+                        if (data.needsDailyRatePrompt(todayIso) && !showExchangeRateSheet) {
+                            DailyRatePromptDialog(
+                                primaryCurrency = data.settings.primaryCurrency,
+                                yesterdayRate = data.yesterdayReferenceRate(todayIso),
+                                lastRateDate = data.settings.lastRateDate,
+                                onSaveTodayRate = { newRate -> viewModel.saveTodayRate(newRate) },
+                                onKeepYesterdayRate = { viewModel.keepYesterdayRate() }
                             )
                         }
                     }

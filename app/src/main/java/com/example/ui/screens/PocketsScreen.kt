@@ -61,6 +61,7 @@ import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.VioletAccent
 import com.example.ui.viewmodel.MetaClaraDashboardState
+import com.example.util.ExactCurrencyMath
 
 @Composable
 fun PocketsScreen(
@@ -113,7 +114,7 @@ fun PocketsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "≈ ${formatCurrency(state.totalBalancePrimary * settings.exchangeRate, settings.secondaryCurrency)} ${settings.secondaryCurrency}",
+                            text = "≈ ${formatCurrency(ExactCurrencyMath.convertUsdToBs(state.totalBalancePrimary, settings.exchangeRate), settings.secondaryCurrency)} ${settings.secondaryCurrency}",
                             style = MaterialTheme.typography.labelMedium,
                             color = ext.textSecondary
                         )
@@ -244,7 +245,7 @@ fun PocketsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = formatCurrency(pocket.balancePrimary * settings.exchangeRate, settings.secondaryCurrency),
+                                text = formatCurrency(ExactCurrencyMath.convertUsdToBs(pocket.balancePrimary, settings.exchangeRate), settings.secondaryCurrency),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ext.textSecondary
                             )

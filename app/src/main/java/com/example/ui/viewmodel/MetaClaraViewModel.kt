@@ -8,6 +8,7 @@ import com.example.ai.LocalFinanceEngine
 import com.example.data.model.Challenge
 import com.example.data.model.ChallengeKind
 import com.example.data.model.ChallengeStatus
+import com.example.data.model.DailyRate
 import com.example.data.model.Goal
 import com.example.data.model.ImpulseAnalysisResult
 import com.example.data.model.NeedLevel
@@ -20,6 +21,7 @@ import com.example.data.model.TxSource
 import com.example.data.model.UserSettings
 import com.example.data.model.WeeklyAuditReport
 import com.example.data.repository.FinanceDataSource
+import com.example.util.ExactCurrencyMath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -76,7 +78,8 @@ data class MetaClaraDashboardState(
     val pockets: List<Pocket> = emptyList(),
     val transactions: List<TransactionItem> = emptyList(),
     val goals: List<Goal> = emptyList(),
-    val challenges: List<Challenge> = emptyList()
+    val challenges: List<Challenge> = emptyList(),
+    val rateHistory: List<DailyRate> = emptyList()
 ) {
     val freePocket: Pocket?
         get() = pockets.firstOrNull { it.kindEnum == PocketKind.FREE } ?: pockets.firstOrNull()
@@ -88,10 +91,31 @@ data class MetaClaraDashboardState(
         get() = goals.firstOrNull { it.primaryGoal } ?: goals.firstOrNull()
 
     val totalBalancePrimary: Double
-        get() = pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }.sumOf { it.balancePrimary }
+        get() = ExactCurrencyMath.sumAmounts(
+            pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }.map { it.balancePrimary }
+        )
 
     val totalReceivablePrimary: Double
-        get() = pockets.filter { it.kindEnum == PocketKind.RECEIVABLE && !it.settled }.sumOf { it.balancePrimary }
+        get() = ExactCurrencyMath.sumAmounts(
+            pockets.filter { it.kindEnum == PocketKind.RECEIVABLE && !it.settled }.map { it.balancePrimary }
+        )
+
+    fun needsDailyRatePrompt(todayIso: String): Boolean =
+        settings.lastRateDate != todayIso
+
+    fun yesterdayReferenceRate(todayIso: String): Double =
+        rateHistory.firstOrNull { it.dateIso < todayIso && it.rate > 0.0 }?.rate
+            ?: settings.exchangeRate
+
+    fun resolveRateForDate(dateIso: String): Double {
+        val exact = rateHistory.firstOrNull { it.dateIso == dateIso && it.rate > 0.0 }?.rate
+        if (exact != null) return ExactCurrencyMath.roundRate(exact)
+        val prior = rateHistory
+            .filter { it.dateIso <= dateIso && it.rate > 0.0 }
+            .maxByOrNull { it.dateIso }
+            ?.rate
+        return ExactCurrencyMath.roundRate(prior ?: settings.exchangeRate)
+    }
 }
 
 class MetaClaraViewModel(
@@ -120,7 +144,7 @@ class MetaClaraViewModel(
     private val _extractedTagState = MutableStateFlow<Triple<String, Double, String>?>(null)
     val extractedTagState: StateFlow<Triple<String, Double, String>?> = _extractedTagState.asStateFlow()
 
-    val dashboardState: StateFlow<StreamUiState<MetaClaraDashboardState>> = combine(
+    private val baseStreams = combine(
         repository.observeSettings(currentUserId),
         repository.observePockets(currentUserId),
         repository.observeTransactions(currentUserId),
@@ -134,6 +158,13 @@ class MetaClaraViewModel(
             goals = goals,
             challenges = challenges
         )
+    }
+
+    val dashboardState: StateFlow<StreamUiState<MetaClaraDashboardState>> = combine(
+        baseStreams,
+        repository.observeRateHistory(currentUserId)
+    ) { base, rates ->
+        base.copy(rateHistory = rates)
     }
         .map<MetaClaraDashboardState, StreamUiState<MetaClaraDashboardState>> { StreamUiState.Success(it) }
         .catch { error ->
@@ -186,12 +217,62 @@ class MetaClaraViewModel(
                 primaryCurrency = current.primaryCurrency,
                 secondaryCurrency = current.secondaryCurrency,
                 exchangeRate = current.exchangeRate,
+                lastRateDate = current.lastRateDate,
                 dailyLimitPrimary = current.dailyLimitPrimary,
                 darkTheme = !current.darkTheme,
                 streakDays = current.streakDays,
                 lastStreakDate = current.lastStreakDate
             ).onFailure {
                 _events.tryEmit("No se pudo cambiar el tema.")
+            }
+        }
+    }
+
+    fun saveTodayRate(newRate: Double) {
+        val current = currentSnapshot().settings
+        val today = todayIso()
+        val safeRate = ExactCurrencyMath.roundRate(newRate)
+        viewModelScope.launch {
+            repository.updateSettings(
+                userId = currentUserId,
+                primaryCurrency = current.primaryCurrency,
+                secondaryCurrency = current.secondaryCurrency,
+                exchangeRate = safeRate,
+                lastRateDate = today,
+                dailyLimitPrimary = current.dailyLimitPrimary,
+                darkTheme = current.darkTheme,
+                streakDays = current.streakDays,
+                lastStreakDate = current.lastStreakDate
+            ).onSuccess {
+                repository.recordDailyRate(currentUserId, today, safeRate)
+                _events.tryEmit("Tasa de hoy guardada: ${String.format(Locale.US, "%.2f", safeRate)} Bs.")
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "No se pudo guardar la tasa de hoy")
+            }
+        }
+    }
+
+    fun keepYesterdayRate() {
+        val snap = currentSnapshot()
+        val current = snap.settings
+        val today = todayIso()
+        val yesterdayRate = ExactCurrencyMath.roundRate(snap.yesterdayReferenceRate(today))
+        viewModelScope.launch {
+            repository.updateSettings(
+                userId = currentUserId,
+                primaryCurrency = current.primaryCurrency,
+                secondaryCurrency = current.secondaryCurrency,
+                exchangeRate = yesterdayRate,
+                lastRateDate = today,
+                dailyLimitPrimary = current.dailyLimitPrimary,
+                darkTheme = current.darkTheme,
+                streakDays = current.streakDays,
+                lastStreakDate = current.lastStreakDate
+            ).onSuccess {
+                repository.recordDailyRate(currentUserId, today, yesterdayRate)
+                _events.tryEmit("Se mantuvo la tasa: ${String.format(Locale.US, "%.2f", yesterdayRate)} Bs.")
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "No se pudo actualizar la tasa")
             }
         }
     }
@@ -203,18 +284,22 @@ class MetaClaraViewModel(
         dailyLimitPrimary: Double
     ) {
         val current = currentSnapshot().settings
+        val today = todayIso()
+        val safeRate = ExactCurrencyMath.roundRate(exchangeRate)
         viewModelScope.launch {
             repository.updateSettings(
                 userId = currentUserId,
                 primaryCurrency = primaryCurrency.uppercase().ifBlank { "USD" },
                 secondaryCurrency = secondaryCurrency.uppercase().ifBlank { "VES" },
-                exchangeRate = exchangeRate.coerceAtLeast(0.01),
-                dailyLimitPrimary = dailyLimitPrimary.coerceAtLeast(1.0),
+                exchangeRate = safeRate,
+                lastRateDate = today,
+                dailyLimitPrimary = ExactCurrencyMath.roundMoney(dailyLimitPrimary.coerceAtLeast(1.0)),
                 darkTheme = current.darkTheme,
                 streakDays = current.streakDays,
                 lastStreakDate = current.lastStreakDate
             ).onSuccess {
-                _events.tryEmit("Configuración actualizada")
+                repository.recordDailyRate(currentUserId, today, safeRate)
+                _events.tryEmit("Tasa y configuración actualizadas")
             }.onFailure { err ->
                 _events.tryEmit(err.localizedMessage ?: "Error al guardar configuración")
             }
@@ -225,11 +310,11 @@ class MetaClaraViewModel(
 
     fun analyzeNaturalText(text: String) {
         if (text.isBlank()) return
-        val settings = currentSnapshot().settings
+        val snap = currentSnapshot()
         viewModelScope.launch {
             _captureAiState.value = CaptureAiState.Loading("Analizando texto...")
             try {
-                val items = financeEngine.parseNaturalText(text, settings, todayIso())
+                val items = financeEngine.parseNaturalText(text, snap.settings, todayIso(), snap.rateHistory)
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.TEXT_AI)
             } catch (e: CancellationException) {
                 throw e
@@ -244,11 +329,11 @@ class MetaClaraViewModel(
 
     fun analyzeVoiceText(spokenText: String) {
         if (spokenText.isBlank()) return
-        val settings = currentSnapshot().settings
+        val snap = currentSnapshot()
         viewModelScope.launch {
             _captureAiState.value = CaptureAiState.Loading("Extrayendo nota de voz...")
             try {
-                val items = financeEngine.parseNaturalText(spokenText, settings, todayIso())
+                val items = financeEngine.parseNaturalText(spokenText, snap.settings, todayIso(), snap.rateHistory)
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.VOICE_AI)
             } catch (e: CancellationException) {
                 throw e
@@ -262,11 +347,11 @@ class MetaClaraViewModel(
     }
 
     fun analyzeReceiptImage(bitmap: Bitmap) {
-        val settings = currentSnapshot().settings
+        val snap = currentSnapshot()
         viewModelScope.launch {
             _captureAiState.value = CaptureAiState.Loading("Escaneando comprobante en el dispositivo...")
             try {
-                val items = financeEngine.parseReceiptOrTransferImage(bitmap, settings, todayIso())
+                val items = financeEngine.parseReceiptOrTransferImage(bitmap, snap.settings, todayIso(), snap.rateHistory)
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.OCR_AI)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "OCR timed out", e)
@@ -293,14 +378,27 @@ class MetaClaraViewModel(
             var anyFailure: String? = null
             editedItems.forEach { (item, pocket) ->
                 if (item.isAntExpense && item.kind == TxKind.EXPENSE) anyAnt = true
+                val appliedRate = snap.resolveRateForDate(item.dateIso)
+                val frozenUsd = ExactCurrencyMath.roundMoney(item.convertedAmountPrimary).coerceAtLeast(0.01)
+                val isSecondaryOrig = item.currency.equals(snap.settings.secondaryCurrency, ignoreCase = true) ||
+                    item.currency.equals("VES", ignoreCase = true) ||
+                    item.currency.equals("BS", ignoreCase = true)
+                val frozenBs = if (isSecondaryOrig) {
+                    ExactCurrencyMath.roundMoney(item.amount)
+                } else {
+                    ExactCurrencyMath.convertUsdToBs(frozenUsd, appliedRate)
+                }
                 val tx = TransactionItem(
                     userId = currentUserId,
                     title = item.title,
                     kind = item.kind.name,
-                    amountPrimary = item.convertedAmountPrimary,
-                    originalAmount = item.amount,
+                    amountPrimary = frozenUsd,
+                    montoUsd = frozenUsd,
+                    montoBs = frozenBs,
+                    tasaAplicada = appliedRate,
+                    originalAmount = ExactCurrencyMath.roundMoney(item.amount),
                     originalCurrency = item.currency,
-                    exchangeRateUsed = snap.settings.exchangeRate,
+                    exchangeRateUsed = appliedRate,
                     category = item.category,
                     pocketId = pocket.id,
                     pocketName = pocket.name,
@@ -320,6 +418,7 @@ class MetaClaraViewModel(
                     primaryCurrency = snap.settings.primaryCurrency,
                     secondaryCurrency = snap.settings.secondaryCurrency,
                     exchangeRate = snap.settings.exchangeRate,
+                    lastRateDate = snap.settings.lastRateDate,
                     dailyLimitPrimary = snap.settings.dailyLimitPrimary,
                     darkTheme = snap.settings.darkTheme,
                     streakDays = 0L,
@@ -344,35 +443,42 @@ class MetaClaraViewModel(
         pocket: Pocket,
         isAntExpense: Boolean,
         kind: TxKind,
+        dateIso: String = todayIso(),
         onComplete: () -> Unit
     ) {
         val snap = currentSnapshot()
-        val rate = snap.settings.exchangeRate.coerceAtLeast(0.01)
-        val amountPrimary = if (currency.equals(snap.settings.primaryCurrency, ignoreCase = true)) {
-            amount
-        } else {
-            kotlin.math.round((amount / rate) * 100.0) / 100.0
-        }
+        val effectiveDate = dateIso.ifBlank { todayIso() }
+        val appliedRate = snap.resolveRateForDate(effectiveDate)
+        val (frozenUsd, frozenBs, safeRate) = ExactCurrencyMath.freezeAmounts(
+            originalAmount = amount.coerceAtLeast(0.01),
+            originalCurrency = currency,
+            primaryCurrency = snap.settings.primaryCurrency,
+            secondaryCurrency = snap.settings.secondaryCurrency,
+            rateForDate = appliedRate
+        )
         viewModelScope.launch {
             val tx = TransactionItem(
                 userId = currentUserId,
                 title = title,
                 kind = kind.name,
-                amountPrimary = amountPrimary.coerceAtLeast(0.01),
-                originalAmount = amount.coerceAtLeast(0.01),
+                amountPrimary = frozenUsd,
+                montoUsd = frozenUsd,
+                montoBs = frozenBs,
+                tasaAplicada = safeRate,
+                originalAmount = ExactCurrencyMath.roundMoney(amount.coerceAtLeast(0.01)),
                 originalCurrency = currency,
-                exchangeRateUsed = rate,
+                exchangeRateUsed = safeRate,
                 category = category,
                 pocketId = pocket.id,
                 pocketName = pocket.name,
                 antExpense = isAntExpense,
                 source = TxSource.MANUAL.name,
-                dateIso = todayIso(),
+                dateIso = effectiveDate,
                 hourOfDay = currentHour()
             )
             repository.addTransactionAndAdjustPocket(currentUserId, tx, pocket)
                 .onSuccess {
-                    _events.tryEmit("Registro guardado")
+                    _events.tryEmit("Registro guardado (tasa ${String.format(Locale.US, "%.2f", safeRate)} Bs.)")
                     onComplete()
                 }
                 .onFailure { err ->
@@ -398,35 +504,45 @@ class MetaClaraViewModel(
         originalAmount: Double,
         currency: String,
         pocketPercentages: Map<String, Int>,
+        dateIso: String = todayIso(),
         onComplete: () -> Unit
     ) {
         val snap = currentSnapshot()
-        val rate = snap.settings.exchangeRate.coerceAtLeast(0.01)
-        val totalPrimary = if (currency.equals(snap.settings.primaryCurrency, ignoreCase = true)) {
-            originalAmount
-        } else {
-            kotlin.math.round((originalAmount / rate) * 100.0) / 100.0
-        }
+        val effectiveDate = dateIso.ifBlank { todayIso() }
+        val appliedRate = snap.resolveRateForDate(effectiveDate)
+        val (totalPrimary, _, safeRate) = ExactCurrencyMath.freezeAmounts(
+            originalAmount = originalAmount.coerceAtLeast(0.01),
+            originalCurrency = currency,
+            primaryCurrency = snap.settings.primaryCurrency,
+            secondaryCurrency = snap.settings.secondaryCurrency,
+            rateForDate = appliedRate
+        )
         val allocations = snap.pockets
             .filter { it.kindEnum != PocketKind.RECEIVABLE }
             .mapNotNull { p ->
                 val pct = pocketPercentages[p.id] ?: 0
-                if (pct > 0) p to (kotlin.math.round((totalPrimary * pct / 100.0) * 100.0) / 100.0) else null
+                if (pct > 0) {
+                    val share = ExactCurrencyMath.divide(
+                        ExactCurrencyMath.multiply(totalPrimary, pct.toDouble()),
+                        100.0
+                    )
+                    p to share
+                } else null
             }
 
         viewModelScope.launch {
             repository.distributeIncome(
                 userId = currentUserId,
                 totalPrimary = totalPrimary,
-                originalAmount = originalAmount,
+                originalAmount = ExactCurrencyMath.roundMoney(originalAmount),
                 originalCurrency = currency,
-                exchangeRateUsed = rate,
+                exchangeRateUsed = safeRate,
                 title = title.ifBlank { "Ingreso" },
-                dateIso = todayIso(),
+                dateIso = effectiveDate,
                 hourOfDay = currentHour(),
                 allocations = allocations
             ).onSuccess {
-                _events.tryEmit("Ingreso repartido entre tus bolsillos")
+                _events.tryEmit("Ingreso repartido (tasa ${String.format(Locale.US, "%.2f", safeRate)} Bs.)")
                 onComplete()
             }.onFailure { err ->
                 _events.tryEmit(err.localizedMessage ?: "No se pudo repartir el ingreso")

@@ -2,6 +2,7 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import com.example.data.model.CategoryBreakdownItem
+import com.example.data.model.DailyRate
 import com.example.data.model.Goal
 import com.example.data.model.ImpulseAnalysisResult
 import com.example.data.model.MoneyLeak
@@ -12,6 +13,7 @@ import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.data.model.UserSettings
 import com.example.data.model.WeeklyAuditReport
+import com.example.util.ExactCurrencyMath
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -21,12 +23,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.ceil
 import kotlin.math.pow
-import kotlin.math.round
 
 class LocalFinanceEngine {
 
@@ -37,19 +40,22 @@ class LocalFinanceEngine {
     fun parseNaturalText(
         textInput: String,
         settings: UserSettings,
-        todayIso: String
+        todayIso: String,
+        rateHistory: List<DailyRate> = emptyList()
     ): List<ParsedCaptureItem> {
         val clauses = splitClauses(textInput)
         val parsed = clauses.mapNotNull { clause ->
-            parseSingleClause(clause, settings, todayIso)
+            parseSingleClause(clause, settings, todayIso, rateHistory)
         }
         if (parsed.isNotEmpty()) return parsed
 
         // Fallback if user entered a short phrase without clear connectors
         val fallbackAmount = extractFirstNumber(textInput)
         if (fallbackAmount != null && fallbackAmount > 0.0) {
+            val dateIso = extractDateIso(textInput, todayIso) ?: todayIso
+            val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
             val currency = detectCurrency(textInput, settings)
-            val converted = convertToPrimary(fallbackAmount, currency, settings)
+            val converted = convertToPrimary(fallbackAmount, currency, settings, appliedRate)
             val kind = detectTxKind(textInput)
             val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(textInput)
             val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(textInput, category, converted)
@@ -64,7 +70,7 @@ class LocalFinanceEngine {
                     pocketKindSuggestion = pocket,
                     isAntExpense = isAnt,
                     merchantRef = null,
-                    dateIso = todayIso,
+                    dateIso = dateIso,
                     kind = kind
                 )
             )
@@ -78,7 +84,8 @@ class LocalFinanceEngine {
     suspend fun parseReceiptOrTransferImage(
         bitmap: Bitmap,
         settings: UserSettings,
-        todayIso: String
+        todayIso: String,
+        rateHistory: List<DailyRate> = emptyList()
     ): List<ParsedCaptureItem> {
         val text = recognizeText(bitmap)
         val rawText = text.text.trim()
@@ -90,7 +97,8 @@ class LocalFinanceEngine {
         val currency = detectCurrency(rawText, settings)
         val amount = extractReceiptAmount(lines)
             ?: throw IllegalStateException("Leímos el texto pero no encontramos el monto total. Usa Texto o Manual.")
-        val dateIso = extractDateIso(rawText) ?: todayIso
+        val dateIso = extractDateIso(rawText, todayIso) ?: todayIso
+        val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
         val ref = extractReference(lines)
         val merchant = extractMerchantTitle(lines)
         val kind = if (rawText.lowercase().contains("recibido") || rawText.lowercase().contains("abono")) {
@@ -99,7 +107,7 @@ class LocalFinanceEngine {
             TxKind.EXPENSE
         }
         val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(rawText)
-        val converted = convertToPrimary(amount, currency, settings)
+        val converted = convertToPrimary(amount, currency, settings, appliedRate)
         val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(rawText, category, converted)
         val pocket = suggestPocket(kind, rawText, category)
 
@@ -158,25 +166,25 @@ class LocalFinanceEngine {
         weeklyFreeBudgetPrimary: Double,
         settings: UserSettings
     ): ImpulseAnalysisResult {
-        val rate = settings.exchangeRate.coerceAtLeast(0.01)
+        val rate = ExactCurrencyMath.roundRate(settings.exchangeRate)
         val pricePrimary = if (currencyInput.equals(settings.secondaryCurrency, ignoreCase = true)) {
-            round2(priceInput / rate)
+            ExactCurrencyMath.convertBsToUsd(priceInput, rate)
         } else {
-            round2(priceInput)
+            ExactCurrencyMath.roundMoney(priceInput)
         }
 
         val goalRemaining = primaryGoal?.let { (it.targetPrimary - it.savedPrimary).coerceAtLeast(0.0) } ?: 500.0
-        val dailySavingPace = (settings.dailyLimitPrimary * 0.25).coerceAtLeast(5.0)
+        val dailySavingPace = ExactCurrencyMath.multiply(settings.dailyLimitPrimary, 0.25).coerceAtLeast(5.0)
         val delayDays = if (goalRemaining <= 0.0) 0L else ceil(pricePrimary / dailySavingPace).toLong().coerceAtLeast(1L)
 
         val safeWeeklyBudget = weeklyFreeBudgetPrimary.coerceAtLeast(1.0)
-        val weeklyBudgetPercent = round2((pricePrimary / safeWeeklyBudget) * 100.0)
+        val weeklyBudgetPercent = ExactCurrencyMath.percentage(pricePrimary, safeWeeklyBudget)
 
         // 24 months projected value with 6% annual equivalent savings rate
-        val futureValuePrimary = round2(pricePrimary * 1.06.pow(2.0))
+        val futureValuePrimary = ExactCurrencyMath.multiply(pricePrimary, 1.06.pow(2.0))
 
         val pctOfFreePocket = if (freePocketBalancePrimary > 0.0) {
-            round2((pricePrimary / freePocketBalancePrimary) * 100.0)
+            ExactCurrencyMath.percentage(pricePrimary, freePocketBalancePrimary)
         } else 100.0
 
         val goalLabel = primaryGoal?.title ?: "tu meta principal"
@@ -187,7 +195,7 @@ class LocalFinanceEngine {
         }
 
         val formulaBreakdown = buildString {
-            appendLine("• Conversión: ${round2(priceInput)} $currencyInput = $pricePrimary ${settings.primaryCurrency} (tasa $rate)")
+            appendLine("• Conversión exacta: ${round2(priceInput)} $currencyInput = $pricePrimary ${settings.primaryCurrency} (tasa $rate)")
             appendLine("• Ritmo de ahorro estimado: $dailySavingPace ${settings.primaryCurrency}/día")
             appendLine("• Retraso a meta: ceil($pricePrimary / $dailySavingPace) = $delayDays días")
             appendLine("• Impacto semanal: ($pricePrimary / $safeWeeklyBudget) × 100 = $weeklyBudgetPercent%")
@@ -226,18 +234,19 @@ class LocalFinanceEngine {
                 categories = emptyList(),
                 microChallengeTitle = "Reto de inicio: 3 días sin gastos hormiga",
                 microChallengeDescription = "Anota cada café, snack o traslado durante 3 días para detectar tus primeros patrones.",
-                estimatedWeeklySavingsPrimary = round2(settings.dailyLimitPrimary * 0.2)
+                estimatedWeeklySavingsPrimary = ExactCurrencyMath.multiply(settings.dailyLimitPrimary, 0.2)
             )
         }
 
-        val total = round2(expenses.sumOf { it.amountPrimary })
+        // Strict frozen USD calculation rule: always sum historical montoUsd
+        val total = ExactCurrencyMath.sumAmounts(expenses.map { it.frozenUsd })
         val antExpenses = expenses.filter { it.antExpense }
-        val antTotal = round2(antExpenses.sumOf { it.amountPrimary })
-        val antPercent = if (total > 0.0) round2((antTotal / total) * 100.0) else 0.0
+        val antTotal = ExactCurrencyMath.sumAmounts(antExpenses.map { it.frozenUsd })
+        val antPercent = ExactCurrencyMath.percentage(antTotal, total)
 
         val byCategory = expenses.groupBy { it.category }.map { (cat, list) ->
-            val catSum = round2(list.sumOf { it.amountPrimary })
-            val pct = if (total > 0.0) round2((catSum / total) * 100.0) else 0.0
+            val catSum = ExactCurrencyMath.sumAmounts(list.map { it.frozenUsd })
+            val pct = ExactCurrencyMath.percentage(catSum, total)
             CategoryBreakdownItem(
                 category = cat,
                 totalPrimary = catSum,
@@ -248,14 +257,14 @@ class LocalFinanceEngine {
 
         val topCat = byCategory.first()
         val topAntCat = antExpenses.groupBy { it.category }
-            .maxByOrNull { (_, list) -> list.sumOf { it.amountPrimary } }
+            .maxByOrNull { (_, list) -> ExactCurrencyMath.sumAmounts(list.map { it.frozenUsd }) }
 
         val nightExpenses = expenses.filter { it.hourOfDay >= 19 || it.hourOfDay <= 4 }
-        val nightSum = round2(nightExpenses.sumOf { it.amountPrimary })
+        val nightSum = ExactCurrencyMath.sumAmounts(nightExpenses.map { it.frozenUsd })
 
         val leaks = buildList {
             if (topAntCat != null) {
-                val sum = round2(topAntCat.value.sumOf { it.amountPrimary })
+                val sum = ExactCurrencyMath.sumAmounts(topAntCat.value.map { it.frozenUsd })
                 add(
                     MoneyLeak(
                         title = "Fuga hormiga en ${topAntCat.key}",
@@ -282,10 +291,11 @@ class LocalFinanceEngine {
             )
         }.take(3)
 
-        val weeklySavingEst = round2(
-            if (antTotal > 0.0) (antTotal / 4.0 * 0.5).coerceAtLeast(3.0)
-            else (total / 4.0 * 0.1).coerceAtLeast(5.0)
-        )
+        val weeklySavingEst = if (antTotal > 0.0) {
+            ExactCurrencyMath.multiply(ExactCurrencyMath.divide(antTotal, 4.0), 0.5).coerceAtLeast(3.0)
+        } else {
+            ExactCurrencyMath.multiply(ExactCurrencyMath.divide(total, 4.0), 0.1).coerceAtLeast(5.0)
+        }
 
         val headline = if (antPercent >= 25.0) {
             "Tus gastos hormiga representan el $antPercent% de tus salidas."
@@ -373,12 +383,15 @@ class LocalFinanceEngine {
     private fun parseSingleClause(
         clause: String,
         settings: UserSettings,
-        todayIso: String
+        todayIso: String,
+        rateHistory: List<DailyRate>
     ): ParsedCaptureItem? {
         val amount = extractFirstNumber(clause) ?: return null
         if (amount <= 0.0) return null
+        val dateIso = extractDateIso(clause, todayIso) ?: todayIso
+        val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
         val currency = detectCurrency(clause, settings)
-        val converted = convertToPrimary(amount, currency, settings)
+        val converted = convertToPrimary(amount, currency, settings, appliedRate)
         val kind = detectTxKind(clause)
         val category = if (kind == TxKind.INCOME) "Ingreso" else detectCategory(clause)
         val isAnt = kind == TxKind.EXPENSE && isLikelyAntExpense(clause, category, converted)
@@ -393,7 +406,7 @@ class LocalFinanceEngine {
             pocketKindSuggestion = pocket,
             isAntExpense = isAnt,
             merchantRef = null,
-            dateIso = todayIso,
+            dateIso = dateIso,
             kind = kind
         )
     }
@@ -465,15 +478,33 @@ class LocalFinanceEngine {
         }
     }
 
-    private fun convertToPrimary(amount: Double, currency: String, settings: UserSettings): Double {
+    private fun convertToPrimary(
+        amount: Double,
+        currency: String,
+        settings: UserSettings,
+        appliedRate: Double
+    ): Double {
         if (currency.equals(settings.primaryCurrency, ignoreCase = true) ||
             (currency.equals("USD", true) && settings.primaryCurrency.equals("USDT", true)) ||
             (currency.equals("USDT", true) && settings.primaryCurrency.equals("USD", true))
         ) {
-            return round2(amount)
+            return ExactCurrencyMath.roundMoney(amount)
         }
-        val rate = settings.exchangeRate.coerceAtLeast(0.01)
-        return round2((amount / rate).coerceAtLeast(0.01))
+        return ExactCurrencyMath.convertBsToUsd(amount, appliedRate).coerceAtLeast(0.01)
+    }
+
+    private fun resolveRateForDate(
+        dateIso: String,
+        rateHistory: List<DailyRate>,
+        fallbackRate: Double
+    ): Double {
+        val exact = rateHistory.firstOrNull { it.dateIso == dateIso }?.rate
+        if (exact != null && exact > 0.0) return ExactCurrencyMath.roundRate(exact)
+        val prior = rateHistory
+            .filter { it.dateIso <= dateIso && it.rate > 0.0 }
+            .maxByOrNull { it.dateIso }
+            ?.rate
+        return ExactCurrencyMath.roundRate(prior ?: fallbackRate)
     }
 
     private fun detectTxKind(text: String): TxKind {
@@ -536,7 +567,7 @@ class LocalFinanceEngine {
         return cleaned.take(48)
     }
 
-    private fun extractDateIso(text: String): String? {
+    private fun extractDateIso(text: String, todayIso: String): String? {
         Regex("""(\d{4})-(\d{2})-(\d{2})""").find(text)?.let { m ->
             return m.value
         }
@@ -544,7 +575,28 @@ class LocalFinanceEngine {
             val (dd, mm, yyyy) = m.destructured
             return "$yyyy-$mm-$dd"
         }
+        val lower = normalizeAccents(text.lowercase())
+        if (Regex("""\banteayer\b""").containsMatchIn(lower)) {
+            return shiftIsoDate(todayIso, -2)
+        }
+        if (Regex("""\bayer\b""").containsMatchIn(lower)) {
+            return shiftIsoDate(todayIso, -1)
+        }
         return null
+    }
+
+    private fun shiftIsoDate(baseIso: String, daysOffset: Int): String {
+        return try {
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = fmt.parse(baseIso) ?: return baseIso
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                add(Calendar.DAY_OF_YEAR, daysOffset)
+            }
+            fmt.format(cal.time)
+        } catch (_: Exception) {
+            baseIso
+        }
     }
 
     private fun extractReference(lines: List<String>): String? {
@@ -573,5 +625,5 @@ class LocalFinanceEngine {
     private fun normalizeAccents(input: String): String =
         Normalizer.normalize(input, Normalizer.Form.NFD).replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
 
-    private fun round2(v: Double): Double = round(v * 100.0) / 100.0
+    private fun round2(v: Double): Double = ExactCurrencyMath.roundMoney(v)
 }
