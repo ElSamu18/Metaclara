@@ -81,7 +81,6 @@ import kotlin.math.abs
 fun HomeScreen(
     state: MetaClaraDashboardState,
     onOpenCapture: () -> Unit,
-    onOpenSimulator: () -> Unit,
     onOpenSavingsTab: () -> Unit,
     onOpenAllMovements: () -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
@@ -216,105 +215,71 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Only 2 side-by-side action buttons: + Registrar | ¿Me lo compro?
+            // 2. Primary full-width action button: + Registrar (text, voice, receipt camera)
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = EmeraldPrimary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onOpenCapture)
+                        .testTag("home_capture_card")
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = EmeraldPrimary,
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(88.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onOpenCapture)
-                            .testTag("home_capture_card")
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(listOf(EmeraldPrimary, EmeraldDark))
+                            )
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.linearGradient(listOf(EmeraldPrimary, EmeraldDark))
-                                )
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
                                     Text(
-                                        text = "Registrar",
+                                        text = "Registrar movimiento",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Mic,
-                                        contentDescription = "Dictar por voz",
-                                        tint = Color.White.copy(alpha = 0.9f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.CameraAlt,
-                                        contentDescription = "Escanear factura",
-                                        tint = Color.White.copy(alpha = 0.9f),
-                                        modifier = Modifier.size(16.dp)
+                                    Text(
+                                        text = "Gasto o ingreso por texto, voz o foto",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.88f)
                                     )
                                 }
                             }
-                        }
-                    }
 
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = ext.amberSoft,
-                        border = BorderStroke(1.5.dp, AmberAlert.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(88.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onOpenSimulator)
-                            .testTag("home_simulator_card")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                                contentDescription = null,
-                                tint = AmberAlert,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "¿Me lo compro?",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (ext.isDark) AmberAlert else Color(0xFF92400E),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "Dictar por voz",
+                                    tint = Color.White.copy(alpha = 0.92f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.CameraAlt,
+                                    contentDescription = "Escanear factura",
+                                    tint = Color.White.copy(alpha = 0.92f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

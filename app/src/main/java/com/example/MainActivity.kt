@@ -60,7 +60,6 @@ import com.example.ui.components.MetaClaraHeader
 import com.example.ui.modals.CaptureSheet
 import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
-import com.example.ui.modals.ImpulseSimulatorSheet
 import com.example.ui.modals.IncomeSplitSheet
 import com.example.ui.modals.SupportTalentSheet
 import com.example.ui.screens.AhorroScreen
@@ -192,10 +191,7 @@ fun MetaClaraAppShell(
 
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val captureAiState by viewModel.captureAiState.collectAsStateWithLifecycle()
-    val impulseAiState by viewModel.impulseAiState.collectAsStateWithLifecycle()
     val auditAiState by viewModel.auditAiState.collectAsStateWithLifecycle()
-    val extractedTag by viewModel.extractedTagState.collectAsStateWithLifecycle()
-    val rewardCelebration by viewModel.rewardCelebrationAmount.collectAsStateWithLifecycle()
     val rateSyncState by viewModel.rateSyncState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -209,7 +205,6 @@ fun MetaClaraAppShell(
     var showCaptureSheet by remember { mutableStateOf(false) }
     var initialCaptureKind by remember { mutableStateOf(TxKind.EXPENSE) }
     var editingTransaction by remember { mutableStateOf<TransactionItem?>(null) }
-    var showSimulatorSheet by remember { mutableStateOf(false) }
     var showIncomeSplitSheet by remember { mutableStateOf(false) }
     var showExchangeRateSheet by remember { mutableStateOf(false) }
     var showSupportSheet by remember { mutableStateOf(false) }
@@ -375,10 +370,6 @@ fun MetaClaraAppShell(
                                         initialCaptureKind = TxKind.EXPENSE
                                         showCaptureSheet = true
                                     },
-                                    onOpenSimulator = {
-                                        viewModel.resetImpulseState()
-                                        showSimulatorSheet = true
-                                    },
                                     onOpenSavingsTab = { currentTab = MainTab.AHORRO },
                                     onOpenAllMovements = { currentTab = MainTab.RESUMEN },
                                     onEditTransaction = { editingTransaction = it },
@@ -387,8 +378,6 @@ fun MetaClaraAppShell(
 
                                 MainTab.AHORRO -> AhorroScreen(
                                     state = data,
-                                    rewardCelebrationAmount = rewardCelebration,
-                                    onDismissReward = { viewModel.dismissRewardCelebration() },
                                     onCreateGoal = { title, target, date ->
                                         viewModel.createGoal(title, target, date)
                                     },
@@ -402,14 +391,7 @@ fun MetaClaraAppShell(
                                     onCreatePocket = { name, kind, pct, bal, debtor ->
                                         viewModel.createPocket(name, kind, pct, bal, debtor)
                                     },
-                                    onSettleReceivable = { viewModel.settleReceivable(it) },
-                                    onOpenSimulator = {
-                                        viewModel.resetImpulseState()
-                                        showSimulatorSheet = true
-                                    },
-                                    onResolveCoolingChallenge = { chal, skipped ->
-                                        viewModel.resolveCoolingChallenge(chal, skipped)
-                                    }
+                                    onSettleReceivable = { viewModel.settleReceivable(it) }
                                 )
 
                                 MainTab.RESUMEN -> ResumenScreen(
@@ -485,25 +467,6 @@ fun MetaClaraAppShell(
                                     )
                                 },
                                 onDismiss = { editingTransaction = null }
-                            )
-                        }
-
-                        if (showSimulatorSheet) {
-                            ImpulseSimulatorSheet(
-                                settings = data.settings,
-                                impulseState = impulseAiState,
-                                extractedTag = extractedTag,
-                                onScanTagPhoto = { viewModel.extractPriceTagFromPhoto(it) },
-                                onSimulate = { name, price, curr, need ->
-                                    viewModel.simulateImpulse(name, price, curr, need)
-                                },
-                                onStartCooling48h = { res, need ->
-                                    viewModel.startCoolingChallenge(res, need) {
-                                        showSimulatorSheet = false
-                                        currentTab = MainTab.AHORRO
-                                    }
-                                },
-                                onDismiss = { showSimulatorSheet = false }
                             )
                         }
 

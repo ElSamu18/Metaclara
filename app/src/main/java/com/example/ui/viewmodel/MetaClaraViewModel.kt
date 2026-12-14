@@ -11,7 +11,6 @@ import com.example.data.model.ChallengeKind
 import com.example.data.model.ChallengeStatus
 import com.example.data.model.DailyRate
 import com.example.data.model.Goal
-import com.example.data.model.ImpulseAnalysisResult
 import com.example.data.model.NeedLevel
 import com.example.data.model.ParsedCaptureItem
 import com.example.data.model.Pocket
@@ -63,13 +62,6 @@ sealed interface CaptureAiState {
         val source: TxSource
     ) : CaptureAiState
     data class Error(val message: String) : CaptureAiState
-}
-
-sealed interface ImpulseAiState {
-    data object Idle : ImpulseAiState
-    data object Loading : ImpulseAiState
-    data class Success(val result: ImpulseAnalysisResult, val needLevel: NeedLevel) : ImpulseAiState
-    data class Error(val message: String) : ImpulseAiState
 }
 
 sealed interface AuditAiState {
@@ -138,20 +130,11 @@ class MetaClaraViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
 
-    private val _rewardCelebrationAmount = MutableStateFlow<Double?>(null)
-    val rewardCelebrationAmount: StateFlow<Double?> = _rewardCelebrationAmount.asStateFlow()
-
     private val _captureAiState = MutableStateFlow<CaptureAiState>(CaptureAiState.Idle)
     val captureAiState: StateFlow<CaptureAiState> = _captureAiState.asStateFlow()
 
-    private val _impulseAiState = MutableStateFlow<ImpulseAiState>(ImpulseAiState.Idle)
-    val impulseAiState: StateFlow<ImpulseAiState> = _impulseAiState.asStateFlow()
-
     private val _auditAiState = MutableStateFlow<AuditAiState>(AuditAiState.Idle)
     val auditAiState: StateFlow<AuditAiState> = _auditAiState.asStateFlow()
-
-    private val _extractedTagState = MutableStateFlow<Triple<String, Double, String>?>(null)
-    val extractedTagState: StateFlow<Triple<String, Double, String>?> = _extractedTagState.asStateFlow()
 
     private val _rateSyncState = MutableStateFlow(RateSyncUiState())
     val rateSyncState: StateFlow<RateSyncUiState> = _rateSyncState.asStateFlow()
@@ -225,17 +208,8 @@ class MetaClaraViewModel(
     private fun currentHour(): Long =
         Calendar.getInstance().get(Calendar.HOUR_OF_DAY).toLong()
 
-    fun dismissRewardCelebration() {
-        _rewardCelebrationAmount.value = null
-    }
-
     fun resetCaptureState() {
         _captureAiState.value = CaptureAiState.Idle
-    }
-
-    fun resetImpulseState() {
-        _impulseAiState.value = ImpulseAiState.Idle
-        _extractedTagState.value = null
     }
 
     fun toggleTheme() {
@@ -896,115 +870,6 @@ class MetaClaraViewModel(
             repository.deleteGoal(currentUserId, goal)
                 .onSuccess { _events.tryEmit("Meta \"${goal.title}\" eliminada") }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "No se pudo eliminar la meta") }
-        }
-    }
-
-    // --- Anti-Impulse Simulator & 48h Cooling ---
-
-    fun extractPriceTagFromPhoto(bitmap: Bitmap) {
-        val defaultCurrency = currentSnapshot().settings.primaryCurrency
-        viewModelScope.launch {
-            _impulseAiState.value = ImpulseAiState.Loading
-            try {
-                val extracted = financeEngine.extractPriceTagFromImage(bitmap, defaultCurrency)
-                _extractedTagState.value = extracted
-                _impulseAiState.value = ImpulseAiState.Idle
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Price tag OCR failed", e)
-                _impulseAiState.value = ImpulseAiState.Error(
-                    e.localizedMessage ?: "No pudimos leer la etiqueta."
-                )
-            }
-        }
-    }
-
-    fun simulateImpulse(
-        productName: String,
-        priceInput: Double,
-        currencyInput: String,
-        needLevel: NeedLevel
-    ) {
-        val snap = currentSnapshot()
-        val weeklyFreeBudget = (snap.settings.dailyLimitPrimary * 7.0).coerceAtLeast(50.0)
-        viewModelScope.launch {
-            _impulseAiState.value = ImpulseAiState.Loading
-            try {
-                val result = financeEngine.simulateImpulsePurchase(
-                    productName = productName,
-                    priceInput = priceInput,
-                    currencyInput = currencyInput,
-                    needLevel = needLevel,
-                    primaryGoal = snap.primaryGoal,
-                    freePocketBalancePrimary = snap.availableTodayPrimary,
-                    weeklyFreeBudgetPrimary = weeklyFreeBudget,
-                    settings = snap.settings
-                )
-                _impulseAiState.value = ImpulseAiState.Success(result, needLevel)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Impulse simulation failed", e)
-                _impulseAiState.value = ImpulseAiState.Error(
-                    e.localizedMessage ?: "Error al simular compra."
-                )
-            }
-        }
-    }
-
-    fun startCoolingChallenge(
-        result: ImpulseAnalysisResult,
-        needLevel: NeedLevel,
-        onSaved: () -> Unit
-    ) {
-        val settings = currentSnapshot().settings
-        val fortyEightHoursMs = 48L * 60L * 60L * 1000L
-        viewModelScope.launch {
-            val challenge = Challenge(
-                userId = currentUserId,
-                kind = ChallengeKind.COOLING_48H.name,
-                title = result.productName,
-                amountPrimary = result.pricePrimary,
-                originalCurrency = settings.primaryCurrency,
-                needLevel = needLevel.name,
-                delayDays = result.delayDays,
-                weeklyBudgetPercent = result.weeklyBudgetPercent,
-                futureValuePrimary = result.futureValuePrimary,
-                aiVerdict = result.verdict,
-                status = ChallengeStatus.WAITING.name,
-                unlockAtMillis = System.currentTimeMillis() + fortyEightHoursMs
-            )
-            repository.addChallenge(currentUserId, challenge)
-                .onSuccess {
-                    _events.tryEmit("Enviado a Reto de Enfriamiento 48h")
-                    resetImpulseState()
-                    onSaved()
-                }
-                .onFailure {
-                    _events.tryEmit(it.localizedMessage ?: "No se pudo guardar el reto")
-                }
-        }
-    }
-
-    fun resolveCoolingChallenge(challenge: Challenge, skippedAndSaved: Boolean) {
-        val snap = currentSnapshot()
-        val newStatus = if (skippedAndSaved) ChallengeStatus.SKIPPED_SAVED else ChallengeStatus.BOUGHT
-        viewModelScope.launch {
-            repository.resolveCoolingChallenge(
-                userId = currentUserId,
-                challenge = challenge,
-                newStatus = newStatus,
-                primaryGoal = snap.primaryGoal
-            ).onSuccess {
-                if (skippedAndSaved) {
-                    _rewardCelebrationAmount.value = challenge.amountPrimary
-                } else {
-                    _events.tryEmit("Registrado como comprado")
-                }
-            }.onFailure {
-                _events.tryEmit(it.localizedMessage ?: "No se pudo actualizar el reto")
-            }
         }
     }
 

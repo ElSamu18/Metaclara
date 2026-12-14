@@ -3,10 +3,7 @@ package com.example.ai
 import android.graphics.Bitmap
 import com.example.data.model.CategoryBreakdownItem
 import com.example.data.model.DailyRate
-import com.example.data.model.Goal
-import com.example.data.model.ImpulseAnalysisResult
 import com.example.data.model.MoneyLeak
-import com.example.data.model.NeedLevel
 import com.example.data.model.ParsedCaptureItem
 import com.example.data.model.PocketKind
 import com.example.data.model.TransactionItem
@@ -28,8 +25,6 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.math.ceil
-import kotlin.math.pow
 
 class LocalFinanceEngine {
 
@@ -162,88 +157,6 @@ class LocalFinanceEngine {
                 montoUsd = calc.montoUsd,
                 tasaAplicada = calc.tasaAplicada
             )
-        )
-    }
-
-    suspend fun extractPriceTagFromImage(
-        bitmap: Bitmap,
-        defaultCurrency: String
-    ): Triple<String, Double, String> {
-        val text = recognizeText(bitmap)
-        val rawText = text.text.trim()
-        if (rawText.isBlank()) {
-            throw IllegalStateException("No pudimos leer la etiqueta. Escribe el nombre y precio manualmente.")
-        }
-        val lines = rawText.lines().map { normalizeOcrNumberSpacing(it.trim()) }.filter { it.isNotEmpty() }
-        val extraction = extractReceiptAmountAndCurrency(lines, rawText)
-            ?: throw IllegalStateException("No encontramos un precio claro en la foto.")
-        val currency = if (extraction.second == "VES") "VES" else {
-            if (rawText.lowercase().contains("usdt")) "USDT" else "USD"
-        }
-        val productName = lines.firstOrNull { line ->
-            line.any { it.isLetter() } &&
-                !line.lowercase().contains("total") &&
-                !line.lowercase().contains("precio") &&
-                !line.lowercase().contains("iva")
-        }?.take(48) ?: "Artículo"
-
-        return Triple(productName, round2(extraction.first), currency)
-    }
-
-    fun simulateImpulsePurchase(
-        productName: String,
-        priceInput: Double,
-        currencyInput: String,
-        needLevel: NeedLevel,
-        primaryGoal: Goal?,
-        freePocketBalancePrimary: Double,
-        weeklyFreeBudgetPrimary: Double,
-        settings: UserSettings
-    ): ImpulseAnalysisResult {
-        val rate = ExactCurrencyMath.roundRate(settings.exchangeRate)
-        val pricePrimary = if (currencyInput.equals(settings.secondaryCurrency, ignoreCase = true)) {
-            ExactCurrencyMath.convertBsToUsd(priceInput, rate)
-        } else {
-            ExactCurrencyMath.roundMoney(priceInput)
-        }
-
-        val goalRemaining = primaryGoal?.let { (it.targetPrimary - it.savedPrimary).coerceAtLeast(0.0) } ?: 500.0
-        val dailySavingPace = ExactCurrencyMath.multiply(settings.dailyLimitPrimary, 0.25).coerceAtLeast(5.0)
-        val delayDays = if (goalRemaining <= 0.0) 0L else ceil(pricePrimary / dailySavingPace).toLong().coerceAtLeast(1L)
-
-        val safeWeeklyBudget = weeklyFreeBudgetPrimary.coerceAtLeast(1.0)
-        val weeklyBudgetPercent = ExactCurrencyMath.percentage(pricePrimary, safeWeeklyBudget)
-
-        // 24 months projected value with 6% annual equivalent savings rate
-        val futureValuePrimary = ExactCurrencyMath.multiply(pricePrimary, 1.06.pow(2.0))
-
-        val pctOfFreePocket = if (freePocketBalancePrimary > 0.0) {
-            ExactCurrencyMath.percentage(pricePrimary, freePocketBalancePrimary)
-        } else 100.0
-
-        val goalLabel = primaryGoal?.title ?: "tu meta principal"
-        val verdict = when (needLevel) {
-            NeedLevel.LOW -> "Este capricho consume el $weeklyBudgetPercent% de tu presupuesto libre semanal ($pctOfFreePocket% de tu Fondo Libre) y retrasa $delayDays días \"$goalLabel\". Enfriarlo 48h suele evitar la compra impulsiva."
-            NeedLevel.MEDIUM -> "Aunque puede ser útil, representa el $weeklyBudgetPercent% de tu semana libre y aplaza $delayDays días \"$goalLabel\". Si esperas 48h confirmarás si realmente lo necesitas."
-            NeedLevel.HIGH -> "Es un gasto necesario, pero impacta $delayDays días en \"$goalLabel\". Revisa si puedes cubrirlo con tu Fondo Libre sin tocar tu Ahorro Intocable."
-        }
-
-        val formulaBreakdown = buildString {
-            appendLine("• Conversión exacta: ${round2(priceInput)} $currencyInput = $pricePrimary ${settings.primaryCurrency} (tasa $rate)")
-            appendLine("• Ritmo de ahorro estimado: $dailySavingPace ${settings.primaryCurrency}/día")
-            appendLine("• Retraso a meta: ceil($pricePrimary / $dailySavingPace) = $delayDays días")
-            appendLine("• Impacto semanal: ($pricePrimary / $safeWeeklyBudget) × 100 = $weeklyBudgetPercent%")
-            append("• Valor ahorrado a 2 años (6% anual): $pricePrimary × 1.06² = $futureValuePrimary ${settings.primaryCurrency}")
-        }
-
-        return ImpulseAnalysisResult(
-            productName = productName,
-            pricePrimary = pricePrimary,
-            delayDays = delayDays,
-            weeklyBudgetPercent = weeklyBudgetPercent,
-            futureValuePrimary = futureValuePrimary,
-            verdict = verdict,
-            pythonCodeUsed = formulaBreakdown
         )
     }
 

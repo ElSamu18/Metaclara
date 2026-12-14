@@ -24,7 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CurrencyExchange
-import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -182,10 +182,10 @@ fun WelcomeScreen(
                     )
 
                     WelcomeFeatureCard(
-                        icon = Icons.Rounded.Psychology,
+                        icon = Icons.Rounded.Flag,
                         accent = AmberAlert,
-                        title = "Simulador \"¿Me lo compro?\"",
-                        description = "Evalúa antes de pagar cuánto retrasa un capricho tu meta de ahorro."
+                        title = "Metas y Diagnóstico de Gastos",
+                        description = "Sigue el avance de tus metas en tiempo real y detecta gastos hormiga o fugas en tu resumen."
                     )
                 }
 

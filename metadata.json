@@ -1,6 +1,6 @@
 {
   "name": "MetaClara",
-  "description": "Finanzas personales y ahorro inteligente con bolsillos, simulador anti-impulsos y auditor IA.",
+  "description": "Finanzas personales y ahorro inteligente en bolívares y dólares con metas, bolsillos y diagnóstico de gastos.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CallSplit
-import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -36,8 +32,6 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.HourglassTop
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
@@ -54,9 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,9 +61,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.model.Challenge
-import com.example.data.model.ChallengeKind
-import com.example.data.model.ChallengeStatus
 import com.example.data.model.Goal
 import com.example.data.model.Pocket
 import com.example.data.model.PocketKind
@@ -85,21 +74,16 @@ import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.VioletAccent
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.util.ExactCurrencyMath
-import kotlinx.coroutines.delay
 
 @Composable
 fun AhorroScreen(
     state: MetaClaraDashboardState,
-    rewardCelebrationAmount: Double?,
-    onDismissReward: () -> Unit,
     onCreateGoal: (String, Double, String) -> Unit,
     onContributeGoal: (Goal, Double) -> Unit,
     onDeleteGoal: (Goal) -> Unit,
     onOpenIncomeSplit: () -> Unit,
     onCreatePocket: (String, PocketKind, Long, Double, String?) -> Unit,
     onSettleReceivable: (Pocket) -> Unit,
-    onOpenSimulator: () -> Unit,
-    onResolveCoolingChallenge: (Challenge, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
@@ -111,28 +95,12 @@ fun AhorroScreen(
     var showNewPocketDialog by remember { mutableStateOf(false) }
 
     var receivablesExpanded by remember { mutableStateOf(false) }
-    var coolingExpanded by remember { mutableStateOf(false) }
-
-    // Live 48h countdown tick while expanded or waiting items exist
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            nowMillis = System.currentTimeMillis()
-        }
-    }
 
     val mainPockets = remember(state.pockets) {
         state.pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }
     }
     val receivablePockets = remember(state.pockets) {
         state.pockets.filter { it.kindEnum == PocketKind.RECEIVABLE }
-    }
-    val coolingItems = remember(state.challenges) {
-        state.challenges.filter { it.kindEnum == ChallengeKind.COOLING_48H }
-    }
-    val activeWaitingCount = remember(coolingItems) {
-        coolingItems.count { it.statusEnum == ChallengeStatus.WAITING }
     }
     val pendingLoanCount = remember(receivablePockets) {
         receivablePockets.count { !it.settled && it.balancePrimary > 0.0 }
@@ -149,51 +117,6 @@ fun AhorroScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Celebratory reward banner when resisting an impulse purchase
-            item {
-                AnimatedVisibility(
-                    visible = rewardCelebrationAmount != null,
-                    enter = fadeIn() + scaleIn(animationSpec = spring(dampingRatio = 0.6f))
-                ) {
-                    if (rewardCelebrationAmount != null) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = ext.emeraldSoft,
-                            border = BorderStroke(1.5.dp, EmeraldPrimary),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Celebration,
-                                    contentDescription = "Recompensa",
-                                    tint = EmeraldPrimary,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "¡Victoria anti-impulsos!",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = EmeraldPrimary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Abonaste ${formatCurrency(rewardCelebrationAmount, settings.primaryCurrency)} a tu meta principal.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                TextButton(onClick = onDismissReward) {
-                                    Text("Genial", color = EmeraldPrimary, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             // 1. TUS METAS DE AHORRO (Top)
             item {
@@ -648,83 +571,6 @@ fun AhorroScreen(
                     }
                 }
             }
-
-            // 4. COLLAPSIBLE: Sala de espera 48h
-            item {
-                CollapsibleSectionHeader(
-                    title = "Sala de espera 48h",
-                    summary = if (activeWaitingCount > 0) {
-                        "$activeWaitingCount reto(s) activo(s)"
-                    } else if (coolingItems.isNotEmpty()) {
-                        "${coolingItems.size} historial"
-                    } else {
-                        "Vacía"
-                    },
-                    accent = AmberAlert,
-                    icon = Icons.Rounded.HourglassTop,
-                    expanded = coolingExpanded,
-                    onToggle = { coolingExpanded = !coolingExpanded },
-                    tag = "ahorro_cooling_toggle"
-                )
-            }
-
-            item {
-                AnimatedVisibility(visible = coolingExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Si superas 48h sin comprarlo, suma el monto a tu meta.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ext.textSecondary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = onOpenSimulator) {
-                                Text("+ Simular", color = AmberAlert, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        if (coolingItems.isEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, ext.cardBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Psychology,
-                                        contentDescription = null,
-                                        tint = AmberAlert,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = "Usa \"¿Me lo compro?\" en Inicio cuando tengas un impulso.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ext.textSecondary
-                                    )
-                                }
-                            }
-                        } else {
-                            coolingItems.forEach { item ->
-                                CoolingChallengeCard(
-                                    challenge = item,
-                                    nowMillis = nowMillis,
-                                    primaryCurrency = settings.primaryCurrency,
-                                    onResolve = onResolveCoolingChallenge
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -835,121 +681,6 @@ private fun CollapsibleSectionHeader(
                 contentDescription = if (expanded) "Contraer $title" else "Desplegar $title",
                 tint = ext.textSecondary
             )
-        }
-    }
-}
-
-@Composable
-private fun CoolingChallengeCard(
-    challenge: Challenge,
-    nowMillis: Long,
-    primaryCurrency: String,
-    onResolve: (Challenge, Boolean) -> Unit
-) {
-    val ext = LocalExtendedColors.current
-    val remainingMs = (challenge.unlockAtMillis - nowMillis).coerceAtLeast(0L)
-    val isUnlocked = remainingMs == 0L
-    val hours = remainingMs / (1000L * 60L * 60L)
-    val minutes = (remainingMs % (1000L * 60L * 60L)) / (1000L * 60L)
-    val isWaiting = challenge.statusEnum == ChallengeStatus.WAITING
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            when (challenge.statusEnum) {
-                ChallengeStatus.SKIPPED_SAVED -> EmeraldPrimary.copy(alpha = 0.5f)
-                ChallengeStatus.WAITING -> AmberAlert.copy(alpha = 0.45f)
-                else -> ext.cardBorder
-            }
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = if (challenge.statusEnum == ChallengeStatus.SKIPPED_SAVED) Icons.Rounded.CheckCircle else Icons.Rounded.HourglassTop,
-                        contentDescription = null,
-                        tint = if (challenge.statusEnum == ChallengeStatus.SKIPPED_SAVED) EmeraldPrimary else AmberAlert,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = challenge.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = when {
-                                !isWaiting -> challenge.statusEnum.labelEs
-                                isUnlocked -> "¡48h completadas! Listo para cobrar"
-                                else -> "Faltan ${hours}h ${minutes}m"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isUnlocked && isWaiting) EmeraldPrimary else ext.textSecondary
-                        )
-                    }
-                }
-
-                Text(
-                    text = formatCurrency(challenge.amountPrimary, primaryCurrency),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (challenge.statusEnum == ChallengeStatus.SKIPPED_SAVED) EmeraldPrimary else AmberAlert
-                )
-            }
-
-            if (challenge.aiVerdict.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = challenge.aiVerdict,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.textSecondary
-                )
-            }
-
-            if (isWaiting) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onResolve(challenge, true) },
-                        enabled = isUnlocked,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EmeraldPrimary,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .testTag("cooling_skip_save_${challenge.id}")
-                    ) {
-                        Text(
-                            text = if (isUnlocked) "No lo compré" else "Espera 48h",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { onResolve(challenge, false) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, CoralDanger.copy(alpha = 0.4f)),
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Text("Sí lo compré", color = CoralDanger)
-                    }
-                }
-            }
         }
     }
 }

@@ -674,7 +674,7 @@ private fun StepThreeFirstGoal(
         icon = Icons.Rounded.Flag,
         accent = VioletAccent,
         title = "Tu primera meta",
-        explanation = "Tus metas siguen tu progreso en tiempo real. Puedes abonar desde tus bolsillos y cada impulso que evites durante 48h se sumará directo a esta meta."
+        explanation = "Tus metas siguen tu progreso en tiempo real. Puedes crear varias metas, abonar desde tus bolsillos o eliminarlas cuando lo necesites."
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
