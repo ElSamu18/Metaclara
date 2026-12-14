@@ -69,6 +69,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -86,8 +87,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MetaClaraRoot(auth: FirebaseAuth = Firebase.auth) {
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+fun MetaClaraRoot(auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()) {
+    val authFlow = remember(auth) { auth?.authStateFlow() ?: flowOf(null) }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth?.currentUser)
     var isDemoMode by rememberSaveable { mutableStateOf(false) }
 
     val user = currentUser
