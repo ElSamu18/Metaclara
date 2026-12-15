@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +71,7 @@ import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.SkyInfo
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.util.ExactCurrencyMath
 import java.text.SimpleDateFormat
@@ -104,7 +106,7 @@ fun HomeScreen(
         state.transactions.filter { it.dateIso.startsWith(currentMonthPrefix) }
     }
     val monthIncomes = remember(monthTransactions) {
-        monthTransactions.filter { it.kindEnum != TxKind.EXPENSE }
+        monthTransactions.filter { it.kindEnum == TxKind.INCOME || it.kindEnum == TxKind.REPAYMENT }
     }
     val monthExpenses = remember(monthTransactions) {
         monthTransactions.filter { it.kindEnum == TxKind.EXPENSE }
@@ -403,7 +405,7 @@ fun HomeScreen(
                     TransactionRowCard(
                         tx = tx,
                         primaryCurrency = settings.primaryCurrency,
-                        onEdit = { onEditTransaction(tx) },
+                        onEdit = if (tx.kindEnum == TxKind.TRANSFER) null else ({ onEditTransaction(tx) }),
                         onDelete = { onDeleteTransaction(tx) }
                     )
                 }
@@ -503,9 +505,30 @@ fun TransactionRowCard(
     onDelete: (() -> Unit)? = null
 ) {
     val ext = LocalExtendedColors.current
-    val isIncome = tx.kindEnum != TxKind.EXPENSE
-    val amountColor = if (isIncome) EmeraldPrimary else CoralDanger
-    val sign = if (isIncome) "+" else "-"
+    val isTransfer = tx.kindEnum == TxKind.TRANSFER
+    val isIncome = tx.kindEnum == TxKind.INCOME || tx.kindEnum == TxKind.REPAYMENT
+    val amountColor = when {
+        isTransfer -> SkyInfo
+        isIncome -> EmeraldPrimary
+        else -> CoralDanger
+    }
+    val sign = when {
+        isTransfer -> "⇄ "
+        isIncome -> "+"
+        else -> "-"
+    }
+    val iconContainerColor = when {
+        isTransfer -> SkyInfo.copy(alpha = 0.14f)
+        isIncome -> ext.emeraldSoft
+        tx.antExpense -> ext.amberSoft
+        else -> ext.coralSoft
+    }
+    val iconTint = when {
+        isTransfer -> SkyInfo
+        isIncome -> EmeraldPrimary
+        tx.antExpense -> AmberAlert
+        else -> CoralDanger
+    }
     val timeLabel = remember(tx.createdAtMillis, tx.hourOfDay) {
         if (tx.createdAtMillis > 0L) {
             SimpleDateFormat("HH:mm", Locale.US).format(Date(tx.createdAtMillis))
@@ -530,17 +553,13 @@ fun TransactionRowCard(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .background(
-                        if (isIncome) ext.emeraldSoft
-                        else if (tx.antExpense) ext.amberSoft
-                        else ext.coralSoft
-                    ),
+                    .background(iconContainerColor),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = categoryIcon(tx.category, isIncome),
+                    imageVector = if (isTransfer) Icons.Rounded.SwapHoriz else categoryIcon(tx.category, isIncome),
                     contentDescription = tx.category,
-                    tint = if (isIncome) EmeraldPrimary else if (tx.antExpense) AmberAlert else CoralDanger,
+                    tint = iconTint,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -557,7 +576,20 @@ fun TransactionRowCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (tx.antExpense && !isIncome) {
+                    if (isTransfer) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = SkyInfo.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "Traspaso",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SkyInfo,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (tx.antExpense && !isIncome) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             color = ext.amberSoft,
@@ -598,7 +630,7 @@ fun TransactionRowCard(
                 )
             }
 
-            if (onEdit != null) {
+            if (onEdit != null && !isTransfer) {
                 IconButton(
                     onClick = onEdit,
                     modifier = Modifier

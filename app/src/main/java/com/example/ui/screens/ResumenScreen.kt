@@ -82,7 +82,8 @@ import kotlin.math.abs
 enum class ResumenTypeFilter(val label: String) {
     ALL("Todos"),
     INCOME("Ingresos"),
-    EXPENSE("Egresos")
+    EXPENSE("Egresos"),
+    TRANSFER("Traspasos")
 }
 
 enum class ResumenPeriodFilter(val label: String) {
@@ -134,8 +135,9 @@ fun ResumenScreen(
         state.transactions.filter { tx ->
             val matchesType = when (typeFilter) {
                 ResumenTypeFilter.ALL -> true
-                ResumenTypeFilter.INCOME -> tx.kindEnum != TxKind.EXPENSE
+                ResumenTypeFilter.INCOME -> tx.kindEnum == TxKind.INCOME || tx.kindEnum == TxKind.REPAYMENT
                 ResumenTypeFilter.EXPENSE -> tx.kindEnum == TxKind.EXPENSE
+                ResumenTypeFilter.TRANSFER -> tx.kindEnum == TxKind.TRANSFER
             }
             val matchesPeriod = when (periodFilter) {
                 ResumenPeriodFilter.ALL_TIME -> true
@@ -148,7 +150,11 @@ fun ResumenScreen(
     }
 
     val sumInUsd = remember(filteredTransactions) {
-        ExactCurrencyMath.sumAmounts(filteredTransactions.filter { it.kindEnum != TxKind.EXPENSE }.map { it.frozenUsd })
+        ExactCurrencyMath.sumAmounts(
+            filteredTransactions
+                .filter { it.kindEnum == TxKind.INCOME || it.kindEnum == TxKind.REPAYMENT }
+                .map { it.frozenUsd }
+        )
     }
     val sumOutUsd = remember(filteredTransactions) {
         ExactCurrencyMath.sumAmounts(filteredTransactions.filter { it.kindEnum == TxKind.EXPENSE }.map { it.frozenUsd })
@@ -464,7 +470,7 @@ fun ResumenScreen(
                     TransactionRowCard(
                         tx = tx,
                         primaryCurrency = settings.primaryCurrency,
-                        onEdit = { onEditTransaction(tx) },
+                        onEdit = if (tx.kindEnum == TxKind.TRANSFER) null else ({ onEditTransaction(tx) }),
                         onDelete = { onDeleteTransaction(tx) }
                     )
                 }

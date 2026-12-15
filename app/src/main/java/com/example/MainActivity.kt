@@ -132,7 +132,7 @@ fun MetaClaraRoot() {
                     SetupTutorialScreen(
                         initialProfile = profile,
                         onBackToWelcome = { onboardingPage = 0 },
-                        onFinishSetup = { name, primaryCurr, rate, dailyLimit, goalTitle, goalTarget, rateOrigin ->
+                        onFinishSetup = { name, primaryCurr, rate, dailyLimit, goalTitle, goalTarget, rateOrigin, initialBalance ->
                             scope.launch {
                                 profileStore.completeOnboarding(
                                     displayName = name,
@@ -142,7 +142,8 @@ fun MetaClaraRoot() {
                                     goalTitle = goalTitle,
                                     goalTarget = goalTarget,
                                     existingProfileId = profile.profileId,
-                                    rateOrigin = rateOrigin
+                                    rateOrigin = rateOrigin,
+                                    initialBalance = initialBalance
                                 )
                             }
                         }
@@ -246,7 +247,7 @@ fun MetaClaraAppShell(
                         onBackToWelcome = { revisitPage = 0 },
                         canDismiss = true,
                         onDismiss = { revisitingOnboarding = false },
-                        onFinishSetup = { name, primaryCurr, rate, dailyLimit, goalTitle, goalTarget, rateOrigin ->
+                        onFinishSetup = { name, primaryCurr, rate, dailyLimit, goalTitle, goalTarget, rateOrigin, _ ->
                             scope.launch {
                                 profileStore.completeOnboarding(
                                     displayName = name,
@@ -256,7 +257,8 @@ fun MetaClaraAppShell(
                                     goalTitle = goalTitle,
                                     goalTarget = goalTarget,
                                     existingProfileId = localProfile.profileId,
-                                    rateOrigin = rateOrigin
+                                    rateOrigin = rateOrigin,
+                                    initialBalance = localProfile.initialBalancePrimary
                                 )
                                 viewModel.applyOnboardingUpdate(
                                     primaryCurrency = primaryCurr,
@@ -379,8 +381,15 @@ fun MetaClaraAppShell(
                                     onCreateGoal = { title, target, date ->
                                         viewModel.createGoal(title, target, date)
                                     },
-                                    onContributeGoal = { goal, amt ->
-                                        viewModel.contributeToGoal(goal, amt)
+                                    onContributeGoal = { goal, rawAmount, monedaInput, fromAvailable, conceptNote, onDone ->
+                                        viewModel.contributeToGoal(
+                                            goal = goal,
+                                            rawAmount = rawAmount,
+                                            monedaInput = monedaInput,
+                                            fromAvailable = fromAvailable,
+                                            conceptNote = conceptNote,
+                                            onComplete = onDone
+                                        )
                                     },
                                     onWithdrawGoal = { goal, rawAmount, monedaInput, reason, transferToAvailable, onDone ->
                                         viewModel.withdrawFromGoal(

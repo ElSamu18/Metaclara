@@ -63,6 +63,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Goal
 import com.example.ui.components.AnimatedEmeraldProgressBar
 import com.example.ui.components.formatCurrency
+import com.example.ui.modals.ContributeGoalSheet
 import com.example.ui.modals.WithdrawGoalSheet
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
@@ -75,7 +76,14 @@ import com.example.util.ExactCurrencyMath
 fun AhorroScreen(
     state: MetaClaraDashboardState,
     onCreateGoal: (String, Double, String) -> Unit,
-    onContributeGoal: (Goal, Double) -> Unit,
+    onContributeGoal: (
+        goal: Goal,
+        rawAmount: Double,
+        monedaInput: String,
+        fromAvailable: Boolean,
+        conceptNote: String,
+        onComplete: () -> Unit
+    ) -> Unit,
     onWithdrawGoal: (
         goal: Goal,
         rawAmount: Double,
@@ -400,14 +408,16 @@ fun AhorroScreen(
     }
 
     contributeTarget?.let { goal ->
-        ContributeGoalDialog(
+        ContributeGoalSheet(
             goal = goal,
-            currency = settings.primaryCurrency,
-            onDismiss = { contributeGoalId = null },
-            onConfirm = { amount ->
-                onContributeGoal(goal, amount)
-                contributeGoalId = null
-            }
+            settings = settings,
+            availableTodayPrimary = state.availableTodayPrimary,
+            onConfirmContribute = { rawAmount, monedaInput, fromAvailable, conceptNote ->
+                onContributeGoal(goal, rawAmount, monedaInput, fromAvailable, conceptNote) {
+                    contributeGoalId = null
+                }
+            },
+            onDismiss = { contributeGoalId = null }
         )
     }
 
@@ -513,59 +523,6 @@ private fun NewGoalDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
             ) {
                 Text("Crear Meta", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
-        }
-    )
-}
-
-@Composable
-private fun ContributeGoalDialog(
-    goal: Goal,
-    currency: String,
-    onDismiss: () -> Unit,
-    onConfirm: (Double) -> Unit
-) {
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    var amountText by rememberSaveable(goal.id) { mutableStateOf("25") }
-    AlertDialog(
-        onDismissRequest = { /* No cerrar automáticamente al bajar el teclado */ },
-        properties = DialogProperties(
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false
-        ),
-        title = { Text("Abonar a ${goal.title}") },
-        text = {
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = { amountText = it },
-                label = { Text("Monto a abonar ($currency)") },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    }
-                ),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val amt = parseFlexibleDecimal(amountText) ?: 0.0
-                    if (amt > 0.0) onConfirm(amt)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-            ) {
-                Text("Abonar", color = Color.White)
             }
         },
         dismissButton = {

@@ -45,7 +45,19 @@ interface FinanceDataSource {
 
     suspend fun addGoal(userId: String, goal: Goal): Result<Unit>
 
-    suspend fun contributeToGoal(userId: String, goal: Goal, amountPrimary: Double): Result<Unit>
+    suspend fun contributeToGoal(
+        userId: String,
+        goal: Goal,
+        amountUsd: Double,
+        amountBs: Double,
+        rateUsed: Double,
+        originalAmount: Double,
+        originalCurrency: String,
+        fromAvailable: Boolean,
+        conceptNote: String,
+        dateIso: String,
+        hourOfDay: Long
+    ): Result<Unit>
 
     suspend fun withdrawFromGoal(
         userId: String,

@@ -42,7 +42,8 @@ class OnboardingPersistenceTest {
                 exchangeRate = 939.00,
                 dailyLimit = 35.0,
                 goalTitle = "Teléfono",
-                goalTarget = 650.0
+                goalTarget = 650.0,
+                initialBalance = 120.50
             )
 
             val saved = store.profileFlow.first()
@@ -51,6 +52,7 @@ class OnboardingPersistenceTest {
             assertEquals("USDT", saved.preferredPrimaryCurrency)
             assertEquals(939.0, saved.initialExchangeRate, 0.001)
             assertEquals(35.0, saved.initialDailyLimit, 0.001)
+            assertEquals(120.50, saved.initialBalancePrimary, 0.001)
             assertEquals("Teléfono", saved.initialGoalTitle)
             assertEquals(650.0, saved.initialGoalTarget, 0.001)
         } finally {

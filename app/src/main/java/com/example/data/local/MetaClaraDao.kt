@@ -249,6 +249,136 @@ interface MetaClaraDao {
     }
 
     @Transaction
+    suspend fun contributeFromAvailableAtomically(
+        goalId: String,
+        amountUsd: Double,
+        tx: TransactionEntity,
+        walletPocketId: String
+    ) {
+        val now = System.currentTimeMillis()
+        val wallet = getPocketById(walletPocketId)
+            ?: throw IllegalStateException("No se encontró tu saldo disponible.")
+        val roundedAvailable = kotlin.math.round(wallet.balancePrimary * 100.0) / 100.0
+        require(roundedAvailable > 0.0 && amountUsd <= roundedAvailable + 0.001) {
+            "Saldo disponible insuficiente. Registra primero un ingreso o selecciona 'Es un ingreso nuevo directo a la meta'."
+        }
+        val nextWalletBalance = ((roundedAvailable - amountUsd).coerceAtLeast(0.0)).let {
+            kotlin.math.round(it * 100.0) / 100.0
+        }
+        upsertPocket(
+            wallet.copy(
+                balancePrimary = nextWalletBalance,
+                updatedAtMillis = now
+            )
+        )
+        getGoalById(goalId)?.let { goal ->
+            val newSaved = kotlin.math.round((goal.savedPrimary + amountUsd) * 100.0) / 100.0
+            upsertGoal(
+                goal.copy(
+                    savedPrimary = newSaved,
+                    completed = newSaved >= goal.targetPrimary,
+                    updatedAtMillis = now
+                )
+            )
+        }
+        insertTransaction(tx)
+    }
+
+    @Transaction
+    suspend fun contributeDirectIncomeToGoalAtomically(
+        goalId: String,
+        amountUsd: Double,
+        tx: TransactionEntity
+    ) {
+        val now = System.currentTimeMillis()
+        getGoalById(goalId)?.let { goal ->
+            val newSaved = kotlin.math.round((goal.savedPrimary + amountUsd) * 100.0) / 100.0
+            upsertGoal(
+                goal.copy(
+                    savedPrimary = newSaved,
+                    completed = newSaved >= goal.targetPrimary,
+                    updatedAtMillis = now
+                )
+            )
+        }
+        insertTransaction(tx)
+    }
+
+    @Transaction
+    suspend fun deleteTransactionAndAdjustWalletAndGoal(
+        txId: String,
+        walletPocketId: String?,
+        walletDelta: Double,
+        goalId: String?,
+        goalDelta: Double
+    ) {
+        val now = System.currentTimeMillis()
+        deleteTransactionById(txId)
+        if (walletPocketId != null && walletDelta != 0.0) {
+            getPocketById(walletPocketId)?.let { wallet ->
+                val updated = kotlin.math.round((wallet.balancePrimary + walletDelta) * 100.0) / 100.0
+                upsertPocket(
+                    wallet.copy(
+                        balancePrimary = updated,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+        }
+        if (goalId != null && goalDelta != 0.0) {
+            getGoalById(goalId)?.let { goal ->
+                val newSaved = ((goal.savedPrimary + goalDelta).coerceAtLeast(0.0)).let {
+                    kotlin.math.round(it * 100.0) / 100.0
+                }
+                upsertGoal(
+                    goal.copy(
+                        savedPrimary = newSaved,
+                        completed = newSaved >= goal.targetPrimary,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun editTransactionAndAdjustWalletAndGoal(
+        updatedTx: TransactionEntity,
+        walletPocketId: String?,
+        walletNetDelta: Double,
+        goalId: String?,
+        goalNetDelta: Double
+    ) {
+        val now = System.currentTimeMillis()
+        insertTransaction(updatedTx)
+        if (walletPocketId != null && walletNetDelta != 0.0) {
+            getPocketById(walletPocketId)?.let { wallet ->
+                val updated = kotlin.math.round((wallet.balancePrimary + walletNetDelta) * 100.0) / 100.0
+                upsertPocket(
+                    wallet.copy(
+                        balancePrimary = updated,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+        }
+        if (goalId != null && goalNetDelta != 0.0) {
+            getGoalById(goalId)?.let { goal ->
+                val newSaved = ((goal.savedPrimary + goalNetDelta).coerceAtLeast(0.0)).let {
+                    kotlin.math.round(it * 100.0) / 100.0
+                }
+                upsertGoal(
+                    goal.copy(
+                        savedPrimary = newSaved,
+                        completed = newSaved >= goal.targetPrimary,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+        }
+    }
+
+    @Transaction
     suspend fun withdrawFromGoalAtomically(
         goalId: String,
         withdrawUsd: Double,
@@ -272,9 +402,10 @@ interface MetaClaraDao {
         insertTransaction(tx)
         if (walletPocketId != null && walletDelta != 0.0) {
             getPocketById(walletPocketId)?.let { wallet ->
+                val updated = kotlin.math.round((wallet.balancePrimary + walletDelta) * 100.0) / 100.0
                 upsertPocket(
                     wallet.copy(
-                        balancePrimary = wallet.balancePrimary + walletDelta,
+                        balancePrimary = updated,
                         updatedAtMillis = now
                     )
                 )

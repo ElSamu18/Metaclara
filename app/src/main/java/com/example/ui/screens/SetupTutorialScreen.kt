@@ -99,7 +99,8 @@ fun SetupTutorialScreen(
         dailyLimit: Double,
         goalTitle: String,
         goalTarget: Double,
-        rateOrigin: RateOrigin
+        rateOrigin: RateOrigin,
+        initialBalance: Double
     ) -> Unit
 ) {
     val ext = LocalExtendedColors.current
@@ -119,6 +120,15 @@ fun SetupTutorialScreen(
     var dailyLimitText by rememberSaveable {
         mutableStateOf(
             String.format(Locale.US, "%.2f", initialProfile.initialDailyLimit.coerceAtLeast(1.0))
+        )
+    }
+    var initialBalanceText by rememberSaveable {
+        mutableStateOf(
+            if (initialProfile.initialBalancePrimary > 0.0) {
+                String.format(Locale.US, "%.2f", initialProfile.initialBalancePrimary)
+            } else {
+                ""
+            }
         )
     }
     var goalTitleText by rememberSaveable {
@@ -281,6 +291,12 @@ fun SetupTutorialScreen(
                                 dailyLimitText = it
                                 stepError = null
                             },
+                            showInitialBalanceInput = !canDismiss,
+                            initialBalanceText = initialBalanceText,
+                            onInitialBalanceChange = {
+                                initialBalanceText = it
+                                stepError = null
+                            },
                             errorText = stepError
                         )
 
@@ -347,8 +363,16 @@ fun SetupTutorialScreen(
 
                             1 -> {
                                 val parsedLimit = parseFlexibleDecimal(dailyLimitText)
+                                val hasBalanceInput = initialBalanceText.isNotBlank()
+                                val parsedInitBalance = if (!canDismiss && hasBalanceInput) {
+                                    parseFlexibleDecimal(initialBalanceText)
+                                } else {
+                                    0.0
+                                }
                                 if (parsedLimit == null || parsedLimit <= 0.0) {
                                     stepError = "Ingresa un límite máximo diario mayor que 0."
+                                } else if (parsedInitBalance == null || parsedInitBalance < 0.0) {
+                                    stepError = "Ingresa un saldo inicial válido (0 o mayor)."
                                 } else {
                                     stepError = null
                                     currentStep = 2
@@ -359,6 +383,11 @@ fun SetupTutorialScreen(
                                 val cleanTitle = goalTitleText.trim()
                                 val parsedTarget = parseFlexibleDecimal(goalTargetText)
                                 val parsedLimit = parseFlexibleDecimal(dailyLimitText) ?: 40.0
+                                val parsedInitBalance = if (!canDismiss && initialBalanceText.isNotBlank()) {
+                                    (parseFlexibleDecimal(initialBalanceText) ?: 0.0).coerceAtLeast(0.0)
+                                } else {
+                                    initialProfile.initialBalancePrimary.coerceAtLeast(0.0)
+                                }
                                 val resolvedOrigin = RateOrigin.entries.firstOrNull { it.name == autoRateOrigin } ?: RateOrigin.OFFLINE
                                 when {
                                     cleanTitle.isEmpty() -> {
@@ -376,7 +405,8 @@ fun SetupTutorialScreen(
                                             parsedLimit,
                                             cleanTitle,
                                             parsedTarget,
-                                            resolvedOrigin
+                                            resolvedOrigin,
+                                            parsedInitBalance
                                         )
                                     }
                                 }
@@ -600,6 +630,9 @@ private fun StepTwoDailyRules(
     autoRateOrigin: RateOrigin,
     dailyLimitText: String,
     onDailyLimitChange: (String) -> Unit,
+    showInitialBalanceInput: Boolean,
+    initialBalanceText: String,
+    onInitialBalanceChange: (String) -> Unit,
     errorText: String?
 ) {
     val ext = LocalExtendedColors.current
@@ -611,7 +644,7 @@ private fun StepTwoDailyRules(
         icon = Icons.Rounded.CurrencyExchange,
         accent = SkyInfo,
         title = "Tu límite diario",
-        explanation = "Define cuánto puedes gastar como máximo al día. La tasa de cambio del dólar se actualizará automáticamente al entrar y quedará congelada en cada movimiento."
+        explanation = "Define cuánto puedes gastar como máximo al día y, si deseas, tu saldo real inicial. La tasa se actualizará automáticamente y quedará congelada en cada movimiento."
     ) {
         OutlinedTextField(
             value = dailyLimitText,
@@ -622,9 +655,10 @@ private fun StepTwoDailyRules(
             suffix = { Text(primaryCurrency) },
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
-                imeAction = ImeAction.Done
+                imeAction = if (showInitialBalanceInput) ImeAction.Next else ImeAction.Done
             ),
             keyboardActions = KeyboardActions(
+                onNext = { focusManager.moveFocus(FocusDirection.Down) },
                 onDone = {
                     focusManager.clearFocus()
                     keyboardController?.hide()
@@ -635,6 +669,34 @@ private fun StepTwoDailyRules(
                 .fillMaxWidth()
                 .testTag("setup_daily_limit_input")
         )
+
+        if (showInitialBalanceInput) {
+            OutlinedTextField(
+                value = initialBalanceText,
+                onValueChange = onInitialBalanceChange,
+                label = { Text("Saldo inicial disponible (opcional, en $primaryCurrency)") },
+                placeholder = { Text("0.00") },
+                prefix = { Text("$") },
+                suffix = { Text(primaryCurrency) },
+                supportingText = {
+                    Text("Solo dinero real con el que ya cuentas hoy. Si empiezas en $0, déjalo vacío.")
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                ),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("setup_initial_balance_input")
+            )
+        }
 
         if (parsedLimit != null && parsedLimit > 0.0) {
             val showAutoEquiv = autoRateOrigin != RateOrigin.OFFLINE && autoRate > 0.0

@@ -30,6 +30,7 @@ class LocalProfileStore internal constructor(
         val PRIMARY_CURRENCY = stringPreferencesKey("primary_currency")
         val INITIAL_EXCHANGE_RATE = doublePreferencesKey("initial_exchange_rate")
         val INITIAL_DAILY_LIMIT = doublePreferencesKey("initial_daily_limit")
+        val INITIAL_BALANCE_PRIMARY = doublePreferencesKey("initial_balance_primary")
         val INITIAL_GOAL_TITLE = stringPreferencesKey("initial_goal_title")
         val INITIAL_GOAL_TARGET = doublePreferencesKey("initial_goal_target")
 
@@ -53,6 +54,7 @@ class LocalProfileStore internal constructor(
             preferredPrimaryCurrency = prefs[Keys.PRIMARY_CURRENCY] ?: "USD",
             initialExchangeRate = initialRate,
             initialDailyLimit = prefs[Keys.INITIAL_DAILY_LIMIT] ?: 40.0,
+            initialBalancePrimary = prefs[Keys.INITIAL_BALANCE_PRIMARY] ?: 0.0,
             initialGoalTitle = prefs[Keys.INITIAL_GOAL_TITLE] ?: "Fondo de Emergencia",
             initialGoalTarget = prefs[Keys.INITIAL_GOAL_TARGET] ?: 2000.0,
             lastKnownRate = lastKnownRate,
@@ -71,13 +73,15 @@ class LocalProfileStore internal constructor(
         goalTitle: String,
         goalTarget: Double,
         existingProfileId: String = "local_user",
-        rateOrigin: RateOrigin = RateOrigin.MANUAL
+        rateOrigin: RateOrigin = RateOrigin.MANUAL,
+        initialBalance: Double = 0.0
     ): LocalProfile {
         val cleanProfileId = existingProfileId.ifBlank { "local_user" }
         val cleanName = displayName.trim().ifBlank { "Usuario" }
         val cleanCurr = primaryCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
         val cleanRate = ExactCurrencyMath.roundRate(exchangeRate)
         val cleanLimit = ExactCurrencyMath.roundMoney(dailyLimit.coerceIn(1.0, 10_000_000.0))
+        val cleanInitialBalance = ExactCurrencyMath.roundMoney(initialBalance.coerceIn(0.0, 100_000_000.0))
         val cleanGoalTitle = goalTitle.trim().ifBlank { "Fondo de emergencia" }
         val cleanGoalTarget = ExactCurrencyMath.roundMoney(goalTarget.coerceAtLeast(1.0))
         val now = System.currentTimeMillis()
@@ -89,6 +93,7 @@ class LocalProfileStore internal constructor(
             prefs[Keys.PRIMARY_CURRENCY] = cleanCurr
             prefs[Keys.INITIAL_EXCHANGE_RATE] = cleanRate
             prefs[Keys.INITIAL_DAILY_LIMIT] = cleanLimit
+            prefs[Keys.INITIAL_BALANCE_PRIMARY] = cleanInitialBalance
             prefs[Keys.INITIAL_GOAL_TITLE] = cleanGoalTitle
             prefs[Keys.INITIAL_GOAL_TARGET] = cleanGoalTarget
             prefs[Keys.LAST_KNOWN_RATE] = cleanRate
@@ -108,6 +113,7 @@ class LocalProfileStore internal constructor(
             preferredPrimaryCurrency = cleanCurr,
             initialExchangeRate = cleanRate,
             initialDailyLimit = cleanLimit,
+            initialBalancePrimary = cleanInitialBalance,
             initialGoalTitle = cleanGoalTitle,
             initialGoalTarget = cleanGoalTarget,
             lastKnownRate = cleanRate,

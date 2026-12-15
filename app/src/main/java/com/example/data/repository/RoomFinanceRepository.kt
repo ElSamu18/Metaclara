@@ -117,6 +117,9 @@ class RoomFinanceRepository(
             )
         }
         if (dao.countPockets(userId) == 0) {
+            val initialBalance = ExactCurrencyMath.roundMoney(
+                localProfile.initialBalancePrimary.coerceAtLeast(0.0)
+            )
             dao.upsertPocket(
                 Pocket(
                     id = "wallet_${UUID.randomUUID().toString().take(8)}",
@@ -124,7 +127,7 @@ class RoomFinanceRepository(
                     name = "Saldo Disponible",
                     kind = PocketKind.FREE.name,
                     allocationPercent = 100L,
-                    balancePrimary = 0.0,
+                    balancePrimary = initialBalance,
                     iconName = "wallet",
                     colorHex = "emerald",
                     createdAtMillis = now,
@@ -208,6 +211,7 @@ class RoomFinanceRepository(
         val delta = when (tx.kindEnum) {
             TxKind.EXPENSE -> -frozenUsd
             TxKind.INCOME, TxKind.REPAYMENT -> frozenUsd
+            TxKind.TRANSFER -> 0.0
         }
         val stored = tx.copy(
             id = txId,
@@ -239,17 +243,95 @@ class RoomFinanceRepository(
     override suspend fun contributeToGoal(
         userId: String,
         goal: Goal,
-        amountPrimary: Double
+        amountUsd: Double,
+        amountBs: Double,
+        rateUsed: Double,
+        originalAmount: Double,
+        originalCurrency: String,
+        fromAvailable: Boolean,
+        conceptNote: String,
+        dateIso: String,
+        hourOfDay: Long
     ): Result<Unit> = runCatching {
-        val current = dao.getGoalById(goal.id) ?: goal.toEntity()
-        val newSaved = ExactCurrencyMath.sumAmounts(listOf(current.savedPrimary, amountPrimary))
-        dao.upsertGoal(
-            current.copy(
-                savedPrimary = newSaved,
-                completed = newSaved >= current.targetPrimary,
-                updatedAtMillis = System.currentTimeMillis()
+        val latestGoal = dao.getGoalById(goal.id) ?: goal.toEntity()
+        val cleanUsd = ExactCurrencyMath.roundMoney(amountUsd)
+        require(cleanUsd > 0.0) { "Ingresa un monto mayor que 0." }
+
+        val safeRate = ExactCurrencyMath.roundRate(rateUsed)
+        val cleanBs = if (amountBs > 0.0) ExactCurrencyMath.roundMoney(amountBs)
+        else ExactCurrencyMath.convertUsdToBs(cleanUsd, safeRate)
+        val now = System.currentTimeMillis()
+        val cleanOrig = ExactCurrencyMath.roundMoney(originalAmount.coerceAtLeast(0.01))
+
+        if (fromAvailable) {
+            val wallet = getOrCreateMainWallet(userId)
+            val roundedAvailable = ExactCurrencyMath.roundMoney(wallet.balancePrimary)
+            require(roundedAvailable > 0.0 && cleanUsd <= roundedAvailable + 0.001) {
+                "Saldo disponible insuficiente. Registra primero un ingreso o selecciona 'Es un ingreso nuevo directo a la meta'."
+            }
+            val transferTx = TransactionItem(
+                id = "tx_${UUID.randomUUID().toString().take(8)}",
+                userId = userId,
+                title = "Abono a meta: ${latestGoal.title}",
+                kind = TxKind.TRANSFER.name,
+                amountPrimary = cleanUsd,
+                montoUsd = cleanUsd,
+                montoBs = cleanBs,
+                tasaAplicada = safeRate,
+                originalAmount = cleanOrig,
+                originalCurrency = originalCurrency,
+                exchangeRateUsed = safeRate,
+                category = "Traspaso",
+                pocketId = "transfer_to_goal_${latestGoal.id}",
+                pocketName = latestGoal.title,
+                antExpense = false,
+                source = TxSource.MANUAL.name,
+                dateIso = dateIso,
+                hourOfDay = hourOfDay,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            ).toEntity()
+            dao.contributeFromAvailableAtomically(
+                goalId = latestGoal.id,
+                amountUsd = cleanUsd,
+                tx = transferTx,
+                walletPocketId = wallet.id
             )
-        )
+        } else {
+            val cleanNote = conceptNote.trim()
+            val txTitle = if (cleanNote.isNotBlank()) {
+                "$cleanNote (Meta: ${latestGoal.title})"
+            } else {
+                "Ingreso directo a meta: ${latestGoal.title}"
+            }
+            val incomeTx = TransactionItem(
+                id = "tx_${UUID.randomUUID().toString().take(8)}",
+                userId = userId,
+                title = txTitle,
+                kind = TxKind.INCOME.name,
+                amountPrimary = cleanUsd,
+                montoUsd = cleanUsd,
+                montoBs = cleanBs,
+                tasaAplicada = safeRate,
+                originalAmount = cleanOrig,
+                originalCurrency = originalCurrency,
+                exchangeRateUsed = safeRate,
+                category = "Ahorro extra",
+                pocketId = "goal_income_${latestGoal.id}",
+                pocketName = latestGoal.title,
+                antExpense = false,
+                source = TxSource.MANUAL.name,
+                dateIso = dateIso,
+                hourOfDay = hourOfDay,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            ).toEntity()
+            dao.contributeDirectIncomeToGoalAtomically(
+                goalId = latestGoal.id,
+                amountUsd = cleanUsd,
+                tx = incomeTx
+            )
+        }
     }
 
     override suspend fun withdrawFromGoal(
@@ -267,8 +349,11 @@ class RoomFinanceRepository(
     ): Result<Unit> = runCatching {
         val latestGoal = dao.getGoalById(goal.id) ?: goal.toEntity()
         val availableSaved = ExactCurrencyMath.roundMoney(latestGoal.savedPrimary.coerceAtLeast(0.0))
-        val clampedUsd = ExactCurrencyMath.roundMoney(withdrawUsd).coerceAtMost(availableSaved)
-        require(clampedUsd > 0.0) { "El monto supera el saldo ahorrado en esta meta." }
+        val roundedRequest = ExactCurrencyMath.roundMoney(withdrawUsd)
+        require(roundedRequest > 0.0 && roundedRequest <= availableSaved + 0.001) {
+            "El monto supera el saldo ahorrado en esta meta."
+        }
+        val clampedUsd = roundedRequest.coerceAtMost(availableSaved)
 
         val cleanReason = reason.trim().ifBlank { "Retiro" }
         val safeRate = ExactCurrencyMath.roundRate(rateUsed)
@@ -277,13 +362,17 @@ class RoomFinanceRepository(
         val now = System.currentTimeMillis()
 
         val wallet = if (transferToAvailable) getOrCreateMainWallet(userId) else null
-        val txTitle = "Retiro de meta ${latestGoal.title}: $cleanReason"
+        val txTitle = if (transferToAvailable) {
+            "Retiro de meta a disponible: $cleanReason"
+        } else {
+            "Gasto desde meta ${latestGoal.title}: $cleanReason"
+        }
 
         val tx = TransactionItem(
             id = "tx_${UUID.randomUUID().toString().take(8)}",
             userId = userId,
             title = txTitle,
-            kind = if (transferToAvailable) TxKind.INCOME.name else TxKind.EXPENSE.name,
+            kind = if (transferToAvailable) TxKind.TRANSFER.name else TxKind.EXPENSE.name,
             amountPrimary = clampedUsd,
             montoUsd = clampedUsd,
             montoBs = cleanBs,
@@ -291,9 +380,9 @@ class RoomFinanceRepository(
             originalAmount = ExactCurrencyMath.roundMoney(originalAmount),
             originalCurrency = originalCurrency,
             exchangeRateUsed = safeRate,
-            category = if (transferToAvailable) "Retiro de meta" else mapWithdrawReasonToCategory(cleanReason),
-            pocketId = if (transferToAvailable) wallet!!.id else "goal_direct_${latestGoal.id}",
-            pocketName = if (transferToAvailable) "Saldo Disponible" else latestGoal.title,
+            category = if (transferToAvailable) "Traspaso" else mapWithdrawReasonToCategory(cleanReason),
+            pocketId = if (transferToAvailable) "transfer_from_goal_${latestGoal.id}" else "goal_direct_${latestGoal.id}",
+            pocketName = latestGoal.title,
             antExpense = false,
             source = TxSource.MANUAL.name,
             dateIso = dateIso,
@@ -344,63 +433,159 @@ class RoomFinanceRepository(
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
         val isGoalDirect = oldTx.pocketId.startsWith("goal_direct_")
-        val wallet = if (isGoalDirect) null else getOrCreateMainWallet(userId)
-        val targetPocketId = if (isGoalDirect) {
-            oldTx.pocketId
-        } else {
-            oldTx.pocketId.takeIf { it.isNotBlank() && dao.getPocketById(it) != null } ?: wallet!!.id
+        val isGoalIncome = oldTx.pocketId.startsWith("goal_income_")
+        val isTransfer = oldTx.kindEnum == TxKind.TRANSFER ||
+            oldTx.pocketId.startsWith("transfer_to_goal_") ||
+            oldTx.pocketId.startsWith("transfer_from_goal_")
+
+        if (isTransfer) {
+            val stored = oldTx.copy(
+                title = newTx.title.trim().ifBlank { oldTx.title },
+                updatedAtMillis = now
+            )
+            dao.insertTransaction(stored.toEntity())
+            return@runCatching
         }
 
         val oldAmount = oldTx.frozenUsd
         val newAmount = newTx.frozenUsd
 
-        val revertOldDelta = if (isGoalDirect) 0.0 else when (oldTx.kindEnum) {
-            TxKind.EXPENSE -> oldAmount
-            TxKind.INCOME, TxKind.REPAYMENT -> -oldAmount
-        }
-        val applyNewDelta = if (isGoalDirect) 0.0 else when (newTx.kindEnum) {
-            TxKind.EXPENSE -> -newAmount
-            TxKind.INCOME, TxKind.REPAYMENT -> newAmount
-        }
+        if (isGoalDirect || isGoalIncome) {
+            val goalId = if (isGoalDirect) {
+                oldTx.pocketId.removePrefix("goal_direct_")
+            } else {
+                oldTx.pocketId.removePrefix("goal_income_")
+            }
+            val oldGoalEffect = if (oldTx.kindEnum == TxKind.EXPENSE) -oldAmount else oldAmount
+            val newGoalEffect = if (newTx.kindEnum == TxKind.EXPENSE) -newAmount else newAmount
+            val goalNetDelta = newGoalEffect - oldGoalEffect
 
-        val stored = newTx.copy(
-            id = oldTx.id,
-            userId = userId,
-            amountPrimary = newAmount,
-            montoUsd = newAmount,
-            montoBs = newTx.frozenBs,
-            tasaAplicada = newTx.frozenRate,
-            exchangeRateUsed = newTx.frozenRate,
-            pocketId = targetPocketId,
-            pocketName = if (isGoalDirect) oldTx.pocketName else "Saldo Disponible",
-            createdAtMillis = oldTx.createdAtMillis,
-            updatedAtMillis = now
-        )
-        dao.editTransactionAndAdjustPockets(
-            updatedTx = stored.toEntity(),
-            oldPocketId = if (isGoalDirect) null else targetPocketId,
-            revertOldDelta = revertOldDelta,
-            newPocketId = targetPocketId,
-            applyNewDelta = applyNewDelta
-        )
+            val stored = newTx.copy(
+                id = oldTx.id,
+                userId = userId,
+                amountPrimary = newAmount,
+                montoUsd = newAmount,
+                montoBs = newTx.frozenBs,
+                tasaAplicada = newTx.frozenRate,
+                exchangeRateUsed = newTx.frozenRate,
+                pocketId = oldTx.pocketId,
+                pocketName = oldTx.pocketName,
+                createdAtMillis = oldTx.createdAtMillis,
+                updatedAtMillis = now
+            )
+            dao.editTransactionAndAdjustWalletAndGoal(
+                updatedTx = stored.toEntity(),
+                walletPocketId = null,
+                walletNetDelta = 0.0,
+                goalId = goalId,
+                goalNetDelta = goalNetDelta
+            )
+        } else {
+            val wallet = getOrCreateMainWallet(userId)
+            val targetPocketId = oldTx.pocketId.takeIf { it.isNotBlank() && dao.getPocketById(it) != null }
+                ?: wallet.id
+            val revertOldDelta = when (oldTx.kindEnum) {
+                TxKind.EXPENSE -> oldAmount
+                TxKind.INCOME, TxKind.REPAYMENT -> -oldAmount
+                TxKind.TRANSFER -> 0.0
+            }
+            val applyNewDelta = when (newTx.kindEnum) {
+                TxKind.EXPENSE -> -newAmount
+                TxKind.INCOME, TxKind.REPAYMENT -> newAmount
+                TxKind.TRANSFER -> 0.0
+            }
+
+            val stored = newTx.copy(
+                id = oldTx.id,
+                userId = userId,
+                amountPrimary = newAmount,
+                montoUsd = newAmount,
+                montoBs = newTx.frozenBs,
+                tasaAplicada = newTx.frozenRate,
+                exchangeRateUsed = newTx.frozenRate,
+                pocketId = targetPocketId,
+                pocketName = "Saldo Disponible",
+                createdAtMillis = oldTx.createdAtMillis,
+                updatedAtMillis = now
+            )
+            dao.editTransactionAndAdjustWalletAndGoal(
+                updatedTx = stored.toEntity(),
+                walletPocketId = targetPocketId,
+                walletNetDelta = revertOldDelta + applyNewDelta,
+                goalId = null,
+                goalNetDelta = 0.0
+            )
+        }
     }
 
     override suspend fun deleteTransaction(
         userId: String,
         tx: TransactionItem
     ): Result<Unit> = runCatching {
-        val isGoalDirect = tx.pocketId.startsWith("goal_direct_")
-        if (isGoalDirect) {
-            dao.deleteTransactionAndRevertPocket(tx.id, null, 0.0)
-        } else {
-            val revertAmount = tx.frozenUsd
-            val revertDelta = when (tx.kindEnum) {
-                TxKind.EXPENSE -> revertAmount
-                TxKind.INCOME, TxKind.REPAYMENT -> -revertAmount
+        val amount = tx.frozenUsd
+        when {
+            tx.pocketId.startsWith("transfer_to_goal_") -> {
+                val goalId = tx.pocketId.removePrefix("transfer_to_goal_")
+                val wallet = getOrCreateMainWallet(userId)
+                dao.deleteTransactionAndAdjustWalletAndGoal(
+                    txId = tx.id,
+                    walletPocketId = wallet.id,
+                    walletDelta = amount,
+                    goalId = goalId,
+                    goalDelta = -amount
+                )
             }
-            val pocketId = tx.pocketId.takeIf { it.isNotBlank() && dao.getPocketById(it) != null }
-                ?: getOrCreateMainWallet(userId).id
-            dao.deleteTransactionAndRevertPocket(tx.id, pocketId, revertDelta)
+
+            tx.pocketId.startsWith("transfer_from_goal_") -> {
+                val goalId = tx.pocketId.removePrefix("transfer_from_goal_")
+                val wallet = getOrCreateMainWallet(userId)
+                dao.deleteTransactionAndAdjustWalletAndGoal(
+                    txId = tx.id,
+                    walletPocketId = wallet.id,
+                    walletDelta = -amount,
+                    goalId = goalId,
+                    goalDelta = amount
+                )
+            }
+
+            tx.pocketId.startsWith("goal_income_") -> {
+                val goalId = tx.pocketId.removePrefix("goal_income_")
+                dao.deleteTransactionAndAdjustWalletAndGoal(
+                    txId = tx.id,
+                    walletPocketId = null,
+                    walletDelta = 0.0,
+                    goalId = goalId,
+                    goalDelta = -amount
+                )
+            }
+
+            tx.pocketId.startsWith("goal_direct_") -> {
+                val goalId = tx.pocketId.removePrefix("goal_direct_")
+                dao.deleteTransactionAndAdjustWalletAndGoal(
+                    txId = tx.id,
+                    walletPocketId = null,
+                    walletDelta = 0.0,
+                    goalId = goalId,
+                    goalDelta = amount
+                )
+            }
+
+            else -> {
+                val revertDelta = when (tx.kindEnum) {
+                    TxKind.EXPENSE -> amount
+                    TxKind.INCOME, TxKind.REPAYMENT -> -amount
+                    TxKind.TRANSFER -> 0.0
+                }
+                val pocketId = tx.pocketId.takeIf { it.isNotBlank() && dao.getPocketById(it) != null }
+                    ?: getOrCreateMainWallet(userId).id
+                dao.deleteTransactionAndAdjustWalletAndGoal(
+                    txId = tx.id,
+                    walletPocketId = pocketId,
+                    walletDelta = revertDelta,
+                    goalId = null,
+                    goalDelta = 0.0
+                )
+            }
         }
     }
 }

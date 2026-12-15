@@ -10,6 +10,7 @@ enum class PocketKind(val labelEs: String) {
 enum class TxKind(val labelEs: String) {
     EXPENSE("Gasto"),
     INCOME("Ingreso"),
+    TRANSFER("Traspaso"),
     REPAYMENT("Cobro")
 }
 
@@ -58,6 +59,7 @@ data class LocalProfile(
     val preferredPrimaryCurrency: String = "USD",
     val initialExchangeRate: Double = 48.50,
     val initialDailyLimit: Double = 40.0,
+    val initialBalancePrimary: Double = 0.0,
     val initialGoalTitle: String = "Fondo de Emergencia",
     val initialGoalTarget: Double = 2000.0,
     val lastKnownRate: Double = 0.0,

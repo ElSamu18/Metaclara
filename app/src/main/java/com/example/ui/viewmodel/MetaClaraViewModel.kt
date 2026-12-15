@@ -727,12 +727,60 @@ class MetaClaraViewModel(
         }
     }
 
-    fun contributeToGoal(goal: Goal, amountPrimary: Double) {
-        if (amountPrimary <= 0.0) return
+    fun contributeToGoal(
+        goal: Goal,
+        rawAmount: Double,
+        monedaInput: String,
+        fromAvailable: Boolean,
+        conceptNote: String,
+        onComplete: () -> Unit
+    ) {
+        if (rawAmount <= 0.0) return
+        val snap = currentSnapshot()
+        val settings = snap.settings
+        val today = todayIso()
+        val rate = snap.resolveRateForDate(today)
+        val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
+            rawAmount = rawAmount,
+            monedaDetectada = monedaInput,
+            tasaDelDia = rate
+        )
+        if (calc.montoUsd <= 0.0) return
+        if (fromAvailable) {
+            val available = ExactCurrencyMath.roundMoney(snap.availableTodayPrimary)
+            if (available <= 0.0 || calc.montoUsd > available + 0.001) {
+                _events.tryEmit(
+                    "Saldo disponible insuficiente. Registra primero un ingreso o selecciona 'Es un ingreso nuevo directo a la meta'."
+                )
+                return
+            }
+        }
+        val origCurrency = if (calc.monedaDetectada == "VES") settings.secondaryCurrency else settings.primaryCurrency
+
         viewModelScope.launch {
-            repository.contributeToGoal(currentUserId, goal, amountPrimary)
-                .onSuccess { _events.tryEmit("¡Abono sumado a ${goal.title}!") }
-                .onFailure { _events.tryEmit(it.localizedMessage ?: "Error al abonar") }
+            repository.contributeToGoal(
+                userId = currentUserId,
+                goal = goal,
+                amountUsd = calc.montoUsd,
+                amountBs = calc.montoBs,
+                rateUsed = calc.tasaAplicada,
+                originalAmount = rawAmount,
+                originalCurrency = origCurrency,
+                fromAvailable = fromAvailable,
+                conceptNote = conceptNote,
+                dateIso = today,
+                hourOfDay = currentHour()
+            ).onSuccess {
+                val msg = if (fromAvailable) {
+                    "Traspaso de ${ExactCurrencyMath.formatUsd(calc.montoUsd)} a \"${goal.title}\""
+                } else {
+                    "Ingreso directo de ${ExactCurrencyMath.formatUsd(calc.montoUsd)} abonado a \"${goal.title}\""
+                }
+                _events.tryEmit(msg)
+                onComplete()
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Error al abonar")
+            }
         }
     }
 
