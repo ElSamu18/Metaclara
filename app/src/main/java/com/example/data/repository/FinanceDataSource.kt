@@ -1,7 +1,6 @@
 package com.example.data.repository
 
 import com.example.data.model.Challenge
-import com.example.data.model.ChallengeStatus
 import com.example.data.model.DailyRate
 import com.example.data.model.Goal
 import com.example.data.model.Pocket
@@ -39,59 +38,38 @@ interface FinanceDataSource {
         rate: Double
     ): Result<Unit>
 
-    suspend fun addTransactionAndAdjustPocket(
+    suspend fun addTransactionDirect(
         userId: String,
-        tx: TransactionItem,
-        pocket: Pocket
-    ): Result<Unit>
-
-    suspend fun distributeIncome(
-        userId: String,
-        totalPrimary: Double,
-        originalAmount: Double,
-        originalCurrency: String,
-        exchangeRateUsed: Double,
-        title: String,
-        dateIso: String,
-        hourOfDay: Long,
-        allocations: List<Pair<Pocket, Double>>,
-        category: String = "Trabajo/Ventas"
-    ): Result<Unit>
-
-    suspend fun addPocket(userId: String, pocket: Pocket): Result<Unit>
-
-    suspend fun settleReceivablePocket(
-        userId: String,
-        pocket: Pocket,
-        targetPocket: Pocket?,
-        exchangeRateUsed: Double,
-        primaryCurrency: String,
-        dateIso: String,
-        hourOfDay: Long
+        tx: TransactionItem
     ): Result<Unit>
 
     suspend fun addGoal(userId: String, goal: Goal): Result<Unit>
 
     suspend fun contributeToGoal(userId: String, goal: Goal, amountPrimary: Double): Result<Unit>
 
+    suspend fun withdrawFromGoal(
+        userId: String,
+        goal: Goal,
+        withdrawUsd: Double,
+        withdrawBs: Double,
+        rateUsed: Double,
+        originalAmount: Double,
+        originalCurrency: String,
+        reason: String,
+        transferToAvailable: Boolean,
+        dateIso: String,
+        hourOfDay: Long
+    ): Result<Unit>
+
     suspend fun deleteGoal(userId: String, goal: Goal): Result<Unit>
 
     suspend fun addChallenge(userId: String, challenge: Challenge): Result<Unit>
 
-    suspend fun resolveCoolingChallenge(
-        userId: String,
-        challenge: Challenge,
-        newStatus: ChallengeStatus,
-        primaryGoal: Goal?
-    ): Result<Unit>
-
     suspend fun editTransaction(
         userId: String,
         oldTx: TransactionItem,
-        newTx: TransactionItem,
-        oldPocket: Pocket?,
-        newPocket: Pocket
+        newTx: TransactionItem
     ): Result<Unit>
 
-    suspend fun deleteTransaction(userId: String, tx: TransactionItem, pocket: Pocket?): Result<Unit>
+    suspend fun deleteTransaction(userId: String, tx: TransactionItem): Result<Unit>
 }

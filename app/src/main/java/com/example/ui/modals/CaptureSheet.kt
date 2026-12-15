@@ -24,19 +24,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -44,45 +45,45 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.model.ParsedCaptureItem
-import com.example.data.model.Pocket
-import com.example.data.model.PocketKind
 import com.example.data.model.TxKind
 import com.example.data.model.TxSource
 import com.example.data.model.UserSettings
-import com.example.ui.components.formatCurrency
+import com.example.ui.components.PersistentBottomSheetDialog
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
@@ -94,7 +95,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 private enum class CaptureTab(val label: String) {
     TEXT("Texto"),
@@ -120,51 +120,61 @@ private fun shiftDateIso(daysOffset: Int): String {
     return fmt.format(cal.time)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CaptureSheet(
     settings: UserSettings,
-    pockets: List<Pocket>,
     captureState: CaptureAiState,
     initialKind: TxKind = TxKind.EXPENSE,
     resolveRateForDate: (String) -> Double,
     onAnalyzeText: (String, TxKind) -> Unit,
     onAnalyzeVoiceText: (String, TxKind) -> Unit,
     onAnalyzeImage: (Bitmap, TxKind) -> Unit,
-    onConfirmAiItems: (List<Pair<ParsedCaptureItem, Pocket>>, TxSource) -> Unit,
-    onSaveManual: (String, Double, String, String, Pocket, Boolean, TxKind, String) -> Unit,
-    onDistributeIncome: (String, Double, String, Map<String, Int>, String, String) -> Unit,
+    onConfirmAiItems: (List<ParsedCaptureItem>, TxSource) -> Unit,
+    onSaveManual: (String, Double, String, String, Boolean, TxKind, String) -> Unit,
     onResetAiState: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val ext = LocalExtendedColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedKind by remember(initialKind) { mutableStateOf(initialKind) }
-    var selectedTab by remember { mutableStateOf(CaptureTab.TEXT) }
+    var selectedKind by rememberSaveable(initialKind) { mutableStateOf(initialKind) }
+    var selectedTab by rememberSaveable { mutableStateOf(CaptureTab.TEXT) }
 
     val activeAccent = if (selectedKind == TxKind.INCOME) EmeraldPrimary else CoralDanger
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
+    PersistentBottomSheetDialog(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Registrar movimiento",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Registrar movimiento",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("capture_sheet_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cerrar",
+                        tint = ext.textSecondary
+                    )
+                }
+            }
 
-            // Unified Top Selector: - Egreso (Coral) | + Ingreso (Emerald)
+            // Unified Top Selector: Gasto (Coral) | Ingreso (Emerald)
             if (captureState !is CaptureAiState.ReadyToConfirm) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -228,28 +238,12 @@ fun CaptureSheet(
             if (captureState is CaptureAiState.ReadyToConfirm) {
                 ConfirmExtractedItemsSection(
                     items = captureState.items,
-                    pockets = pockets,
                     primaryCurrency = settings.primaryCurrency,
                     secondaryCurrency = settings.secondaryCurrency,
                     resolveRateForDate = resolveRateForDate,
                     onCancel = onResetAiState,
-                    onConfirmAll = { directItems, splitIncomes ->
-                        splitIncomes.forEach { (item, pcts) ->
-                            onDistributeIncome(
-                                item.title,
-                                item.amount,
-                                if (item.monedaDetectada == "VES") settings.secondaryCurrency else settings.primaryCurrency,
-                                pcts,
-                                item.dateIso,
-                                item.category
-                            )
-                        }
-                        if (directItems.isNotEmpty()) {
-                            onConfirmAiItems(directItems, captureState.source)
-                        } else if (splitIncomes.isNotEmpty()) {
-                            onResetAiState()
-                            onDismiss()
-                        }
+                    onConfirmAll = { confirmedItems ->
+                        onConfirmAiItems(confirmedItems, captureState.source)
                     }
                 )
             } else {
@@ -286,10 +280,8 @@ fun CaptureSheet(
                         selectedKind = selectedKind,
                         accent = activeAccent,
                         settings = settings,
-                        pockets = pockets,
                         resolveRateForDate = resolveRateForDate,
-                        onSaveManual = onSaveManual,
-                        onDistributeIncome = onDistributeIncome
+                        onSaveManual = onSaveManual
                     )
                 }
             }
@@ -309,7 +301,7 @@ private fun TextCaptureSection(
     onAnalyzeText: (String) -> Unit
 ) {
     val ext = LocalExtendedColors.current
-    var inputText by remember { mutableStateOf("") }
+    var inputText by rememberSaveable { mutableStateOf("") }
     val isIncome = selectedKind == TxKind.INCOME
     val exampleText = if (isIncome) {
         "Recibí \$80 por diseño y 2.400 Bs de pago móvil"
@@ -603,31 +595,19 @@ private fun OcrCaptureSection(
 @Composable
 private fun ConfirmExtractedItemsSection(
     items: List<ParsedCaptureItem>,
-    pockets: List<Pocket>,
     primaryCurrency: String,
     secondaryCurrency: String,
     resolveRateForDate: (String) -> Double,
     onCancel: () -> Unit,
-    onConfirmAll: (
-        directItems: List<Pair<ParsedCaptureItem, Pocket>>,
-        splitIncomes: List<Pair<ParsedCaptureItem, Map<String, Int>>>
-    ) -> Unit
+    onConfirmAll: (List<ParsedCaptureItem>) -> Unit
 ) {
     val ext = LocalExtendedColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val todayIso = remember { shiftDateIso(0) }
     val yesterdayIso = remember { shiftDateIso(-1) }
-    val distributablePockets = remember(pockets) {
-        pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }
-    }
     val editableItems = remember(items) {
-        mutableStateListOf<Pair<ParsedCaptureItem, Pocket>>().apply {
-            items.forEach { parsed ->
-                val matched = pockets.firstOrNull { it.kindEnum == parsed.pocketKindSuggestion }
-                    ?: pockets.firstOrNull { it.kindEnum == PocketKind.FREE }
-                    ?: pockets.first()
-                add(parsed to matched)
-            }
-        }
+        mutableStateListOf<ParsedCaptureItem>().apply { addAll(items) }
     }
     val rawAmountTexts = remember(items) {
         mutableStateMapOf<Int, String>().apply {
@@ -635,21 +615,6 @@ private fun ConfirmExtractedItemsSection(
                 put(idx, String.format(Locale.US, "%.2f", parsed.amount))
             }
         }
-    }
-    val incomeUseSplit = remember(items) {
-        mutableStateMapOf<Int, Boolean>()
-    }
-    val defaultPercentages = remember(distributablePockets) {
-        val rawMap = distributablePockets.associate { it.id to it.allocationPercent.toInt().coerceAtLeast(0) }
-        val sum = rawMap.values.sum()
-        if (sum == 100) rawMap
-        else if (distributablePockets.isNotEmpty()) {
-            val base = 100 / distributablePockets.size
-            val rem = 100 - base * distributablePockets.size
-            distributablePockets.mapIndexed { idx, p ->
-                p.id to (base + if (idx == 0) rem else 0)
-            }.toMap()
-        } else emptyMap()
     }
 
     fun parseInputAmount(raw: String): Double? {
@@ -696,12 +661,12 @@ private fun ConfirmExtractedItemsSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Confirma moneda, tipo y destino (${editableItems.size}):",
+            text = "Confirma moneda, tipo y concepto (${editableItems.size}):",
             style = MaterialTheme.typography.titleMedium,
             color = EmeraldPrimary
         )
 
-        editableItems.forEachIndexed { index, (item, pocket) ->
+        editableItems.forEachIndexed { index, item ->
             val appliedRate = resolveRateForDate(item.dateIso)
             val isVes = item.monedaDetectada.equals("VES", ignoreCase = true)
             val isIncome = item.kind != TxKind.EXPENSE
@@ -723,7 +688,6 @@ private fun ConfirmExtractedItemsSection(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Quick - Egreso | + Ingreso switch per item
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(TxKind.EXPENSE to "Gasto", TxKind.INCOME to "Ingreso").forEach { (k, lbl) ->
                             val selected = (k == TxKind.INCOME) == isIncome
@@ -736,7 +700,7 @@ private fun ConfirmExtractedItemsSection(
                                         kind = k,
                                         category = updatedCat,
                                         isAntExpense = if (k == TxKind.INCOME) false else item.isAntExpense
-                                    ) to pocket
+                                    )
                                 },
                                 label = { Text(lbl, fontWeight = FontWeight.SemiBold) }
                             )
@@ -746,14 +710,20 @@ private fun ConfirmExtractedItemsSection(
                     OutlinedTextField(
                         value = item.title,
                         onValueChange = { newTitle ->
-                            editableItems[index] = item.copy(title = newTitle) to pocket
+                            editableItems[index] = item.copy(title = newTitle)
                         },
                         label = { Text("Concepto") },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Next
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                        ),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // Monto leído + 1-tap [ Bs. | USD ] selector
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -765,17 +735,25 @@ private fun ConfirmExtractedItemsSection(
                                 rawAmountTexts[index] = raw
                                 val parsedAmt = parseInputAmount(raw)
                                 if (parsedAmt != null && parsedAmt > 0.0) {
-                                    val updated = recalculateItem(
+                                    editableItems[index] = recalculateItem(
                                         currentItem = item,
                                         rawAmount = parsedAmt,
                                         newMoneda = item.monedaDetectada,
                                         newDateIso = item.dateIso
                                     )
-                                    editableItems[index] = updated to pocket
                                 }
                             },
                             label = { Text("Monto leído (${if (isVes) "Bs." else "USD"})") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                }
+                            ),
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -797,13 +775,12 @@ private fun ConfirmExtractedItemsSection(
                                             .clip(RoundedCornerShape(11.dp))
                                             .background(if (selected) itemAccent else Color.Transparent)
                                             .clickable {
-                                                val updated = recalculateItem(
+                                                editableItems[index] = recalculateItem(
                                                     currentItem = item,
                                                     rawAmount = item.amount,
                                                     newMoneda = code,
                                                     newDateIso = item.dateIso
                                                 )
-                                                editableItems[index] = updated to pocket
                                             }
                                             .padding(horizontal = 12.dp, vertical = 10.dp)
                                             .testTag("capture_currency_${code.lowercase()}_$index"),
@@ -821,7 +798,6 @@ private fun ConfirmExtractedItemsSection(
                         }
                     }
 
-                    // Live conversion preview banner: e.g. Bs. 6.304,81 -> $6.71 USD
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = itemAccent.copy(alpha = 0.12f),
@@ -862,7 +838,6 @@ private fun ConfirmExtractedItemsSection(
                         }
                     }
 
-                    // Date & Hormiga
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -873,13 +848,12 @@ private fun ConfirmExtractedItemsSection(
                                 FilterChip(
                                     selected = item.dateIso == iso,
                                     onClick = {
-                                        val updated = recalculateItem(
+                                        editableItems[index] = recalculateItem(
                                             currentItem = item,
                                             rawAmount = item.amount,
                                             newMoneda = item.monedaDetectada,
                                             newDateIso = iso
                                         )
-                                        editableItems[index] = updated to pocket
                                     },
                                     label = { Text(label) }
                                 )
@@ -897,14 +871,13 @@ private fun ConfirmExtractedItemsSection(
                                 Switch(
                                     checked = item.isAntExpense,
                                     onCheckedChange = { checked ->
-                                        editableItems[index] = item.copy(isAntExpense = checked) to pocket
+                                        editableItems[index] = item.copy(isAntExpense = checked)
                                     }
                                 )
                             }
                         }
                     }
 
-                    // Dynamic categories for Egreso vs Ingreso
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -914,71 +887,9 @@ private fun ConfirmExtractedItemsSection(
                         categories.forEach { cat ->
                             FilterChip(
                                 selected = item.category == cat,
-                                onClick = { editableItems[index] = item.copy(category = cat) to pocket },
+                                onClick = { editableItems[index] = item.copy(category = cat) },
                                 label = { Text(cat) }
                             )
-                        }
-                    }
-
-                    if (isIncome && distributablePockets.isNotEmpty()) {
-                        val splitSelected = incomeUseSplit[index] == true
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = !splitSelected,
-                                onClick = { incomeUseSplit[index] = false },
-                                label = { Text("Directo a un bolsillo") }
-                            )
-                            FilterChip(
-                                selected = splitSelected,
-                                onClick = { incomeUseSplit[index] = true },
-                                label = { Text("Repartir por %") }
-                            )
-                        }
-                        if (splitSelected) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                distributablePockets.forEach { p ->
-                                    val pct = defaultPercentages[p.id] ?: 0
-                                    val shareUsd = ExactCurrencyMath.divide(
-                                        ExactCurrencyMath.multiply(liveCalc.montoUsd, pct.toDouble()),
-                                        100.0
-                                    )
-                                    Text(
-                                        text = "• ${p.name} ($pct%): +${ExactCurrencyMath.formatUsd(shareUsd)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = EmeraldPrimary
-                                    )
-                                }
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                pockets.forEach { p ->
-                                    FilterChip(
-                                        selected = p.id == pocket.id,
-                                        onClick = { editableItems[index] = item to p },
-                                        label = { Text(p.name) }
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            pockets.forEach { p ->
-                                FilterChip(
-                                    selected = p.id == pocket.id,
-                                    onClick = { editableItems[index] = item to p },
-                                    label = { Text(p.name) }
-                                )
-                            }
                         }
                     }
 
@@ -1002,18 +913,7 @@ private fun ConfirmExtractedItemsSection(
                 Text("Volver")
             }
             Button(
-                onClick = {
-                    val direct = mutableListOf<Pair<ParsedCaptureItem, Pocket>>()
-                    val split = mutableListOf<Pair<ParsedCaptureItem, Map<String, Int>>>()
-                    editableItems.forEachIndexed { idx, pair ->
-                        if (pair.first.kind != TxKind.EXPENSE && incomeUseSplit[idx] == true) {
-                            split.add(pair.first to defaultPercentages)
-                        } else {
-                            direct.add(pair)
-                        }
-                    }
-                    onConfirmAll(direct, split)
-                },
+                onClick = { onConfirmAll(editableItems.toList()) },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                 modifier = Modifier
@@ -1034,46 +934,23 @@ private fun ManualCaptureSection(
     selectedKind: TxKind,
     accent: Color,
     settings: UserSettings,
-    pockets: List<Pocket>,
     resolveRateForDate: (String) -> Double,
-    onSaveManual: (String, Double, String, String, Pocket, Boolean, TxKind, String) -> Unit,
-    onDistributeIncome: (String, Double, String, Map<String, Int>, String, String) -> Unit
+    onSaveManual: (String, Double, String, String, Boolean, TxKind, String) -> Unit
 ) {
     val ext = LocalExtendedColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val todayIso = remember { shiftDateIso(0) }
     val yesterdayIso = remember { shiftDateIso(-1) }
     val isIncome = selectedKind == TxKind.INCOME
 
-    var title by remember { mutableStateOf("") }
-    var amountText by remember { mutableStateOf("") }
-    var useSecondary by remember { mutableStateOf(false) }
-    var selectedDateIso by remember { mutableStateOf(todayIso) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var useSecondary by rememberSaveable { mutableStateOf(false) }
+    var selectedDateIso by rememberSaveable { mutableStateOf(todayIso) }
     val categories = if (isIncome) CAPTURE_INCOME_CATEGORIES else CAPTURE_EXPENSE_CATEGORIES
-    var category by remember(selectedKind) { mutableStateOf(categories.first()) }
-    var isAnt by remember { mutableStateOf(false) }
-    var splitIncomeByPct by remember { mutableStateOf(false) }
-    var selectedPocket by remember(pockets) {
-        mutableStateOf(pockets.firstOrNull { it.kindEnum == PocketKind.FREE } ?: pockets.firstOrNull())
-    }
-
-    val distributablePockets = remember(pockets) {
-        pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }
-    }
-    val splitMap = remember(distributablePockets) {
-        mutableStateMapOf<String, Int>().apply {
-            val raw = distributablePockets.associate { it.id to it.allocationPercent.toInt().coerceAtLeast(0) }
-            val sum = raw.values.sum()
-            if (sum == 100) putAll(raw)
-            else if (distributablePockets.isNotEmpty()) {
-                val base = 100 / distributablePockets.size
-                val rem = 100 - base * distributablePockets.size
-                distributablePockets.forEachIndexed { idx, p ->
-                    put(p.id, base + if (idx == 0) rem else 0)
-                }
-            }
-        }
-    }
-    val totalPct = splitMap.values.sum()
+    var category by rememberSaveable(selectedKind) { mutableStateOf(categories.first()) }
+    var isAnt by rememberSaveable { mutableStateOf(false) }
 
     val currency = if (useSecondary) settings.secondaryCurrency else settings.primaryCurrency
     val appliedRate = resolveRateForDate(selectedDateIso)
@@ -1091,6 +968,13 @@ private fun ManualCaptureSection(
             label = {
                 Text(if (isIncome) "Concepto (ej. Pago de cliente, Quincena)" else "Concepto (ej. Almuerzo)")
             },
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Next
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+            ),
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1105,7 +989,16 @@ private fun ManualCaptureSection(
                 value = amountText,
                 onValueChange = { amountText = it },
                 label = { Text("Monto (${if (useSecondary) "Bs." else settings.primaryCurrency})") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                ),
                 singleLine = true,
                 modifier = Modifier
                     .weight(1f)
@@ -1142,7 +1035,6 @@ private fun ManualCaptureSection(
             }
         }
 
-        // Date selector (Hoy / Ayer) + automatic historical rate preview
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1204,107 +1096,7 @@ private fun ManualCaptureSection(
             }
         }
 
-        if (isIncome && distributablePockets.isNotEmpty()) {
-            Text(
-                text = "Destino del ingreso",
-                style = MaterialTheme.typography.labelLarge,
-                color = ext.textSecondary
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !splitIncomeByPct,
-                    onClick = { splitIncomeByPct = false },
-                    label = { Text("Directo a bolsillo") },
-                    modifier = Modifier.testTag("income_mode_direct")
-                )
-                FilterChip(
-                    selected = splitIncomeByPct,
-                    onClick = { splitIncomeByPct = true },
-                    label = { Text("Repartir por %") },
-                    modifier = Modifier.testTag("income_mode_split")
-                )
-            }
-
-            if (splitIncomeByPct) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = ext.surfaceElevated,
-                    border = BorderStroke(1.dp, ext.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        distributablePockets.forEach { p ->
-                            val pct = splitMap[p.id] ?: 0
-                            val shareUsd = if (parsedAmount > 0.0) {
-                                ExactCurrencyMath.divide(ExactCurrencyMath.multiply(liveCalc.montoUsd, pct.toDouble()), 100.0)
-                            } else 0.0
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(p.name, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    text = "$pct% · ${formatCurrency(shareUsd, settings.primaryCurrency)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = EmeraldPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Slider(
-                                value = pct.toFloat(),
-                                onValueChange = { splitMap[p.id] = it.roundToInt().coerceIn(0, 100) },
-                                valueRange = 0f..100f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = EmeraldPrimary,
-                                    activeTrackColor = EmeraldPrimary
-                                )
-                            )
-                        }
-                        Text(
-                            text = "Total asignado: $totalPct% ${if (totalPct != 100) "(debe sumar 100%)" else "✓"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (totalPct == 100) EmeraldPrimary else CoralDanger
-                        )
-                    }
-                }
-            } else if (pockets.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    pockets.forEach { p ->
-                        FilterChip(
-                            selected = selectedPocket?.id == p.id,
-                            onClick = { selectedPocket = p },
-                            label = { Text(p.name) }
-                        )
-                    }
-                }
-            }
-        } else {
-            if (pockets.isNotEmpty()) {
-                Text(
-                    text = "Bolsillo",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = ext.textSecondary
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    pockets.forEach { p ->
-                        FilterChip(
-                            selected = selectedPocket?.id == p.id,
-                            onClick = { selectedPocket = p },
-                            label = { Text(p.name) }
-                        )
-                    }
-                }
-            }
-
+        if (!isIncome) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1315,37 +1107,19 @@ private fun ManualCaptureSection(
             }
         }
 
-        val canSubmit = title.isNotBlank() && parsedAmount > 0.0 && (
-            (isIncome && splitIncomeByPct && totalPct == 100) ||
-                (!splitIncomeByPct && selectedPocket != null)
-            )
+        val canSubmit = title.isNotBlank() && parsedAmount > 0.0
 
         Button(
             onClick = {
-                if (isIncome && splitIncomeByPct) {
-                    onDistributeIncome(
-                        title.trim(),
-                        parsedAmount,
-                        currency,
-                        splitMap.toMap(),
-                        selectedDateIso,
-                        category
-                    )
-                } else {
-                    val pocket = selectedPocket
-                    if (pocket != null) {
-                        onSaveManual(
-                            title.trim(),
-                            parsedAmount,
-                            currency,
-                            category,
-                            pocket,
-                            if (isIncome) false else isAnt,
-                            selectedKind,
-                            selectedDateIso
-                        )
-                    }
-                }
+                onSaveManual(
+                    title.trim(),
+                    parsedAmount,
+                    currency,
+                    category,
+                    if (isIncome) false else isAnt,
+                    selectedKind,
+                    selectedDateIso
+                )
             },
             enabled = canSubmit,
             shape = RoundedCornerShape(14.dp),
@@ -1358,11 +1132,7 @@ private fun ManualCaptureSection(
             Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White)
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = when {
-                    isIncome && splitIncomeByPct -> "Repartir y guardar ingreso"
-                    isIncome -> "Guardar ingreso"
-                    else -> "Guardar egreso"
-                },
+                text = if (isIncome) "Guardar ingreso" else "Guardar egreso",
                 color = Color.White,
                 fontWeight = FontWeight.Bold
             )

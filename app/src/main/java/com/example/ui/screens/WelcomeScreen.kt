@@ -177,8 +177,8 @@ fun WelcomeScreen(
                     WelcomeFeatureCard(
                         icon = Icons.Rounded.AccountBalanceWallet,
                         accent = SkyInfo,
-                        title = "Bolsillos \"Págate a ti mismo primero\"",
-                        description = "Separa tu ahorro apenas recibes dinero para no gastarlo por accidente."
+                        title = "Flujo Directo y Metas Claras",
+                        description = "Cada ingreso suma a tu saldo disponible, cada gasto resta al instante y manejas tus metas sin complicaciones."
                     )
 
                     WelcomeFeatureCard(

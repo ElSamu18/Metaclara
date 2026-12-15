@@ -11,49 +11,52 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.data.model.Pocket
-import com.example.data.model.PocketKind
 import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.data.model.UserSettings
+import com.example.ui.components.PersistentBottomSheetDialog
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
@@ -68,12 +71,10 @@ private val INCOME_CATEGORIES = listOf(
     "Trabajo/Ventas", "Pago recibido", "Ahorro extra", "Otros"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditTransactionSheet(
     tx: TransactionItem,
     settings: UserSettings,
-    pockets: List<Pocket>,
     resolveRateForDate: (String) -> Double,
     onSaveEdit: (
         oldTx: TransactionItem,
@@ -82,37 +83,30 @@ fun EditTransactionSheet(
         newMoneda: String,
         newKind: TxKind,
         newCategory: String,
-        newPocket: Pocket,
         isAntExpense: Boolean,
         newDateIso: String
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val ext = LocalExtendedColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val initialIsVes = tx.originalCurrency.equals("VES", ignoreCase = true) ||
         tx.originalCurrency.equals("BS", ignoreCase = true) ||
         tx.originalCurrency.equals(settings.secondaryCurrency, ignoreCase = true)
     val initialAmount = if (initialIsVes) tx.frozenBs else tx.frozenUsd
 
-    var title by remember(tx.id) { mutableStateOf(tx.title) }
-    var selectedKind by remember(tx.id) {
+    var title by rememberSaveable(tx.id) { mutableStateOf(tx.title) }
+    var selectedKind by rememberSaveable(tx.id) {
         mutableStateOf(if (tx.kindEnum == TxKind.EXPENSE) TxKind.EXPENSE else TxKind.INCOME)
     }
-    var isVes by remember(tx.id) { mutableStateOf(initialIsVes) }
-    var amountText by remember(tx.id) {
+    var isVes by rememberSaveable(tx.id) { mutableStateOf(initialIsVes) }
+    var amountText by rememberSaveable(tx.id) {
         mutableStateOf(String.format(Locale.US, "%.2f", initialAmount))
     }
-    var category by remember(tx.id) { mutableStateOf(tx.category) }
-    var isAnt by remember(tx.id) { mutableStateOf(tx.antExpense) }
-    var selectedPocket by remember(tx.id, pockets) {
-        mutableStateOf(
-            pockets.firstOrNull { it.id == tx.pocketId }
-                ?: pockets.firstOrNull { it.kindEnum == PocketKind.FREE }
-                ?: pockets.firstOrNull()
-        )
-    }
+    var category by rememberSaveable(tx.id) { mutableStateOf(tx.category) }
+    var isAnt by rememberSaveable(tx.id) { mutableStateOf(tx.antExpense) }
 
     val categories = if (selectedKind == TxKind.EXPENSE) EXPENSE_CATEGORIES else INCOME_CATEGORIES
     val effectiveCategory = if (category in categories) category else categories.first()
@@ -126,24 +120,38 @@ fun EditTransactionSheet(
         tasaDelDia = appliedRate
     )
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
+    PersistentBottomSheetDialog(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "Editar movimiento",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Editar movimiento",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("edit_tx_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cerrar",
+                        tint = ext.textSecondary
+                    )
+                }
+            }
 
             // - Egreso | + Ingreso top toggle
             Surface(
@@ -187,6 +195,13 @@ fun EditTransactionSheet(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Descripción") },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                ),
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -202,7 +217,16 @@ fun EditTransactionSheet(
                     value = amountText,
                     onValueChange = { amountText = it },
                     label = { Text("Monto (${if (isVes) "Bs." else "USD"})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    ),
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -288,26 +312,6 @@ fun EditTransactionSheet(
                 }
             }
 
-            if (pockets.isNotEmpty()) {
-                Text(
-                    text = "Bolsillo",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = ext.textSecondary
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    pockets.forEach { p ->
-                        FilterChip(
-                            selected = selectedPocket?.id == p.id,
-                            onClick = { selectedPocket = p },
-                            label = { Text(p.name) }
-                        )
-                    }
-                }
-            }
-
             if (selectedKind == TxKind.EXPENSE) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -331,8 +335,7 @@ fun EditTransactionSheet(
                 }
                 Button(
                     onClick = {
-                        val pocket = selectedPocket
-                        if (title.isNotBlank() && parsedAmount > 0.0 && pocket != null) {
+                        if (title.isNotBlank() && parsedAmount > 0.0) {
                             onSaveEdit(
                                 tx,
                                 title.trim(),
@@ -340,13 +343,12 @@ fun EditTransactionSheet(
                                 if (isVes) "VES" else "USD",
                                 selectedKind,
                                 effectiveCategory,
-                                pocket,
                                 isAnt,
                                 tx.dateIso
                             )
                         }
                     },
-                    enabled = title.isNotBlank() && parsedAmount > 0.0 && selectedPocket != null,
+                    enabled = title.isNotBlank() && parsedAmount > 0.0,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
                     modifier = Modifier

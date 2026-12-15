@@ -248,6 +248,40 @@ interface MetaClaraDao {
         }
     }
 
+    @Transaction
+    suspend fun withdrawFromGoalAtomically(
+        goalId: String,
+        withdrawUsd: Double,
+        tx: TransactionEntity,
+        walletPocketId: String?,
+        walletDelta: Double
+    ) {
+        val now = System.currentTimeMillis()
+        getGoalById(goalId)?.let { goal ->
+            val newSaved = ((goal.savedPrimary - withdrawUsd).coerceAtLeast(0.0)).let {
+                kotlin.math.round(it * 100.0) / 100.0
+            }
+            upsertGoal(
+                goal.copy(
+                    savedPrimary = newSaved,
+                    completed = newSaved >= goal.targetPrimary,
+                    updatedAtMillis = now
+                )
+            )
+        }
+        insertTransaction(tx)
+        if (walletPocketId != null && walletDelta != 0.0) {
+            getPocketById(walletPocketId)?.let { wallet ->
+                upsertPocket(
+                    wallet.copy(
+                        balancePrimary = wallet.balancePrimary + walletDelta,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+        }
+    }
+
     @Query("DELETE FROM user_settings WHERE userId = :userId")
     suspend fun clearSettings(userId: String)
 

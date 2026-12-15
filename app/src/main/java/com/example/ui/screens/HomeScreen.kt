@@ -574,7 +574,7 @@ fun TransactionRowCard(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${tx.dateIso} · $timeLabel · ${tx.pocketName}",
+                    text = "${tx.dateIso} · $timeLabel · ${tx.category}",
                     style = MaterialTheme.typography.bodySmall,
                     color = ext.textSecondary,
                     maxLines = 1,

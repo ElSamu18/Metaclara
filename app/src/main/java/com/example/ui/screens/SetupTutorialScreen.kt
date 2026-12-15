@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -57,11 +58,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -487,6 +492,8 @@ private fun StepOneProfile(
     errorText: String?
 ) {
     val ext = LocalExtendedColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     SetupStepShell(
         icon = Icons.Rounded.Person,
         accent = EmeraldPrimary,
@@ -499,7 +506,16 @@ private fun StepOneProfile(
             label = { Text("¿Cómo quieres que te llamemos?") },
             placeholder = { Text("Ej. Samuel, Ana...") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Words,
+                imeAction = ImeAction.Done
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("setup_name_input")
@@ -587,6 +603,8 @@ private fun StepTwoDailyRules(
     errorText: String?
 ) {
     val ext = LocalExtendedColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val parsedLimit = parseFlexibleDecimal(dailyLimitText)
 
     SetupStepShell(
@@ -602,7 +620,16 @@ private fun StepTwoDailyRules(
             placeholder = { Text("Ej. 40.00") },
             prefix = { Text("$") },
             suffix = { Text(primaryCurrency) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            ),
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -670,11 +697,13 @@ private fun StepThreeFirstGoal(
     errorText: String?
 ) {
     val ext = LocalExtendedColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     SetupStepShell(
         icon = Icons.Rounded.Flag,
         accent = VioletAccent,
         title = "Tu primera meta",
-        explanation = "Tus metas siguen tu progreso en tiempo real. Puedes crear varias metas, abonar desde tus bolsillos o eliminarlas cuando lo necesites."
+        explanation = "Tus metas siguen tu progreso en tiempo real. Puedes crear varias metas, abonar o disponer de ellas cuando lo necesites."
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -699,7 +728,13 @@ private fun StepThreeFirstGoal(
             label = { Text("¿Qué quieres lograr?") },
             placeholder = { Text("Ej. Fondo de emergencia, reloj, teléfono") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Next
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("setup_goal_title_input")
@@ -712,7 +747,16 @@ private fun StepThreeFirstGoal(
             placeholder = { Text("Ej. 500") },
             prefix = { Text("$") },
             suffix = { Text(primaryCurrency) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            ),
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()

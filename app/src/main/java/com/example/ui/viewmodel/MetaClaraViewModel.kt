@@ -87,24 +87,13 @@ data class MetaClaraDashboardState(
     val challenges: List<Challenge> = emptyList(),
     val rateHistory: List<DailyRate> = emptyList()
 ) {
-    val freePocket: Pocket?
-        get() = pockets.firstOrNull { it.kindEnum == PocketKind.FREE } ?: pockets.firstOrNull()
-
     val availableTodayPrimary: Double
-        get() = freePocket?.balancePrimary ?: 0.0
-
-    val primaryGoal: Goal?
-        get() = goals.firstOrNull { it.primaryGoal } ?: goals.firstOrNull()
-
-    val totalBalancePrimary: Double
         get() = ExactCurrencyMath.sumAmounts(
             pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }.map { it.balancePrimary }
         )
 
-    val totalReceivablePrimary: Double
-        get() = ExactCurrencyMath.sumAmounts(
-            pockets.filter { it.kindEnum == PocketKind.RECEIVABLE && !it.settled }.map { it.balancePrimary }
-        )
+    val primaryGoal: Goal?
+        get() = goals.firstOrNull { it.primaryGoal } ?: goals.firstOrNull()
 
     fun resolveRateForDate(dateIso: String): Double {
         val exact = rateHistory.firstOrNull { it.dateIso == dateIso && it.rate > 0.0 }?.rate
@@ -541,7 +530,7 @@ class MetaClaraViewModel(
     }
 
     fun saveConfirmedCaptureItems(
-        editedItems: List<Pair<ParsedCaptureItem, Pocket>>,
+        editedItems: List<ParsedCaptureItem>,
         source: TxSource,
         onComplete: () -> Unit
     ) {
@@ -549,7 +538,7 @@ class MetaClaraViewModel(
         viewModelScope.launch {
             var anyAnt = false
             var anyFailure: String? = null
-            editedItems.forEach { (item, pocket) ->
+            editedItems.forEach { item ->
                 if (item.isAntExpense && item.kind == TxKind.EXPENSE) anyAnt = true
                 val appliedRate = snap.resolveRateForDate(item.dateIso)
                 val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
@@ -571,15 +560,15 @@ class MetaClaraViewModel(
                     originalCurrency = if (calc.monedaDetectada == "VES") snap.settings.secondaryCurrency else item.currency,
                     exchangeRateUsed = calc.tasaAplicada,
                     category = item.category,
-                    pocketId = pocket.id,
-                    pocketName = pocket.name,
+                    pocketId = "",
+                    pocketName = "",
                     antExpense = item.isAntExpense,
                     source = source.name,
                     merchantRef = item.merchantRef,
                     dateIso = item.dateIso,
                     hourOfDay = currentHour()
                 )
-                repository.addTransactionAndAdjustPocket(currentUserId, tx, pocket).onFailure {
+                repository.addTransactionDirect(currentUserId, tx).onFailure {
                     anyFailure = it.localizedMessage ?: "Error al guardar movimiento"
                 }
             }
@@ -611,7 +600,6 @@ class MetaClaraViewModel(
         amount: Double,
         currency: String,
         category: String,
-        pocket: Pocket,
         isAntExpense: Boolean,
         kind: TxKind,
         dateIso: String = todayIso(),
@@ -640,14 +628,14 @@ class MetaClaraViewModel(
                 originalCurrency = currency,
                 exchangeRateUsed = safeRate,
                 category = category,
-                pocketId = pocket.id,
-                pocketName = pocket.name,
+                pocketId = "",
+                pocketName = "",
                 antExpense = isAntExpense,
                 source = TxSource.MANUAL.name,
                 dateIso = effectiveDate,
                 hourOfDay = currentHour()
             )
-            repository.addTransactionAndAdjustPocket(currentUserId, tx, pocket)
+            repository.addTransactionDirect(currentUserId, tx)
                 .onSuccess {
                     _events.tryEmit("Registro guardado (tasa ${String.format(Locale.US, "%.2f", safeRate)} Bs.)")
                     onComplete()
@@ -665,7 +653,6 @@ class MetaClaraViewModel(
         newMoneda: String,
         newKind: TxKind,
         newCategory: String,
-        newPocket: Pocket,
         isAntExpense: Boolean,
         newDateIso: String,
         onComplete: () -> Unit
@@ -682,7 +669,6 @@ class MetaClaraViewModel(
             monedaDetectada = newMoneda,
             tasaDelDia = appliedRate
         )
-        val oldPocket = snap.pockets.firstOrNull { it.id == oldTx.pocketId }
         val updatedTx = oldTx.copy(
             title = newTitle.trim().ifBlank { oldTx.title },
             kind = newKind.name,
@@ -694,15 +680,13 @@ class MetaClaraViewModel(
             originalCurrency = if (calc.monedaDetectada == "VES") snap.settings.secondaryCurrency else snap.settings.primaryCurrency,
             exchangeRateUsed = calc.tasaAplicada,
             category = newCategory,
-            pocketId = newPocket.id,
-            pocketName = newPocket.name,
             antExpense = if (newKind == TxKind.EXPENSE) isAntExpense else false,
             dateIso = effectiveDate
         )
         viewModelScope.launch {
-            repository.editTransaction(currentUserId, oldTx, updatedTx, oldPocket, newPocket)
+            repository.editTransaction(currentUserId, oldTx, updatedTx)
                 .onSuccess {
-                    _events.tryEmit("Movimiento actualizado y saldos recalculados")
+                    _events.tryEmit("Movimiento actualizado y saldo recalculado")
                     onComplete()
                 }
                 .onFailure {
@@ -712,123 +696,10 @@ class MetaClaraViewModel(
     }
 
     fun deleteTransaction(tx: TransactionItem) {
-        val snap = currentSnapshot()
-        val pocket = snap.pockets.firstOrNull { it.id == tx.pocketId }
         viewModelScope.launch {
-            repository.deleteTransaction(currentUserId, tx, pocket)
+            repository.deleteTransaction(currentUserId, tx)
                 .onSuccess { _events.tryEmit("Movimiento eliminado") }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "No se pudo eliminar") }
-        }
-    }
-
-    // --- Income Split ("Págate a ti mismo primero") ---
-
-    fun distributeIncome(
-        title: String,
-        originalAmount: Double,
-        currency: String,
-        pocketPercentages: Map<String, Int>,
-        dateIso: String = todayIso(),
-        category: String = "Trabajo/Ventas",
-        onComplete: () -> Unit
-    ) {
-        val snap = currentSnapshot()
-        val effectiveDate = dateIso.ifBlank { todayIso() }
-        val appliedRate = snap.resolveRateForDate(effectiveDate)
-        val (totalPrimary, _, safeRate) = ExactCurrencyMath.freezeAmounts(
-            originalAmount = originalAmount.coerceAtLeast(0.01),
-            originalCurrency = currency,
-            primaryCurrency = snap.settings.primaryCurrency,
-            secondaryCurrency = snap.settings.secondaryCurrency,
-            rateForDate = appliedRate
-        )
-        val allocations = snap.pockets
-            .filter { it.kindEnum != PocketKind.RECEIVABLE }
-            .mapNotNull { p ->
-                val pct = pocketPercentages[p.id] ?: 0
-                if (pct > 0) {
-                    val share = ExactCurrencyMath.divide(
-                        ExactCurrencyMath.multiply(totalPrimary, pct.toDouble()),
-                        100.0
-                    )
-                    p to share
-                } else null
-            }
-
-        viewModelScope.launch {
-            repository.distributeIncome(
-                userId = currentUserId,
-                totalPrimary = totalPrimary,
-                originalAmount = ExactCurrencyMath.roundMoney(originalAmount),
-                originalCurrency = currency,
-                exchangeRateUsed = safeRate,
-                title = title.ifBlank { "Ingreso" },
-                dateIso = effectiveDate,
-                hourOfDay = currentHour(),
-                allocations = allocations,
-                category = category
-            ).onSuccess {
-                _events.tryEmit("Ingreso repartido (tasa ${String.format(Locale.US, "%.2f", safeRate)} Bs.)")
-                onComplete()
-            }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "No se pudo repartir el ingreso")
-            }
-        }
-    }
-
-    // --- Pockets & Receivables ---
-
-    fun createPocket(name: String, kind: PocketKind, percent: Long, initialBalance: Double, debtorName: String?) {
-        viewModelScope.launch {
-            val icon = when (kind) {
-                PocketKind.SAVINGS -> "shield"
-                PocketKind.FIXED -> "home"
-                PocketKind.FREE -> "sparkles"
-                PocketKind.RECEIVABLE -> "handshake"
-            }
-            val color = when (kind) {
-                PocketKind.SAVINGS -> "emerald"
-                PocketKind.FIXED -> "blue"
-                PocketKind.FREE -> "amber"
-                PocketKind.RECEIVABLE -> "violet"
-            }
-            repository.addPocket(
-                currentUserId,
-                Pocket(
-                    userId = currentUserId,
-                    name = name,
-                    kind = kind.name,
-                    allocationPercent = percent,
-                    balancePrimary = initialBalance,
-                    iconName = icon,
-                    colorHex = color,
-                    debtorName = debtorName
-                )
-            ).onSuccess {
-                _events.tryEmit("Bolsillo \"$name\" creado")
-            }.onFailure {
-                _events.tryEmit(it.localizedMessage ?: "No se pudo crear el bolsillo")
-            }
-        }
-    }
-
-    fun settleReceivable(pocket: Pocket) {
-        val snap = currentSnapshot()
-        val target = snap.freePocket ?: snap.pockets.firstOrNull { it.kindEnum != PocketKind.RECEIVABLE }
-        viewModelScope.launch {
-            repository.settleReceivablePocket(
-                userId = currentUserId,
-                pocket = pocket,
-                targetPocket = target,
-                exchangeRateUsed = snap.settings.exchangeRate,
-                primaryCurrency = snap.settings.primaryCurrency,
-                dateIso = todayIso(),
-                hourOfDay = currentHour()
-            ).onSuccess {
-                _events.tryEmit("Cobro registrado en ${target?.name ?: "tu cuenta"}")
-            }.onFailure {
-                _events.tryEmit(it.localizedMessage ?: "Error al marcar como cobrado")
-            }
         }
     }
 
@@ -862,6 +733,56 @@ class MetaClaraViewModel(
             repository.contributeToGoal(currentUserId, goal, amountPrimary)
                 .onSuccess { _events.tryEmit("¡Abono sumado a ${goal.title}!") }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Error al abonar") }
+        }
+    }
+
+    fun withdrawFromGoal(
+        goal: Goal,
+        rawAmount: Double,
+        monedaInput: String,
+        reason: String,
+        transferToAvailable: Boolean,
+        onComplete: () -> Unit
+    ) {
+        val snap = currentSnapshot()
+        val settings = snap.settings
+        val today = todayIso()
+        val rate = snap.resolveRateForDate(today)
+        val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
+            rawAmount = rawAmount,
+            monedaDetectada = monedaInput,
+            tasaDelDia = rate
+        )
+        if (calc.montoUsd <= 0.0 || calc.montoUsd > goal.savedPrimary + 0.01) {
+            _events.tryEmit("El monto excede lo ahorrado en \"${goal.title}\".")
+            return
+        }
+        val origCurrency = if (calc.monedaDetectada == "VES") settings.secondaryCurrency else settings.primaryCurrency
+
+        viewModelScope.launch {
+            repository.withdrawFromGoal(
+                userId = currentUserId,
+                goal = goal,
+                withdrawUsd = calc.montoUsd,
+                withdrawBs = calc.montoBs,
+                rateUsed = calc.tasaAplicada,
+                originalAmount = rawAmount,
+                originalCurrency = origCurrency,
+                reason = reason,
+                transferToAvailable = transferToAvailable,
+                dateIso = today,
+                hourOfDay = currentHour()
+            ).onSuccess {
+                val msg = if (transferToAvailable) {
+                    "Retiro pasado a tu saldo disponible"
+                } else {
+                    "Gasto directo registrado desde \"${goal.title}\""
+                }
+                _events.tryEmit(msg)
+                onComplete()
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "No se pudo realizar el retiro")
+            }
         }
     }
 

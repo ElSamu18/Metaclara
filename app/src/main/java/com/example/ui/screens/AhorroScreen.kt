@@ -1,9 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,24 +18,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Handshake
-import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Savings
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,28 +43,31 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Goal
-import com.example.data.model.Pocket
-import com.example.data.model.PocketKind
 import com.example.ui.components.AnimatedEmeraldProgressBar
 import com.example.ui.components.formatCurrency
+import com.example.ui.modals.WithdrawGoalSheet
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
-import com.example.ui.theme.SkyInfo
-import com.example.ui.theme.VioletAccent
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.util.ExactCurrencyMath
 
@@ -80,31 +76,28 @@ fun AhorroScreen(
     state: MetaClaraDashboardState,
     onCreateGoal: (String, Double, String) -> Unit,
     onContributeGoal: (Goal, Double) -> Unit,
+    onWithdrawGoal: (
+        goal: Goal,
+        rawAmount: Double,
+        monedaInput: String,
+        reason: String,
+        transferToAvailable: Boolean,
+        onComplete: () -> Unit
+    ) -> Unit,
     onDeleteGoal: (Goal) -> Unit,
-    onOpenIncomeSplit: () -> Unit,
-    onCreatePocket: (String, PocketKind, Long, Double, String?) -> Unit,
-    onSettleReceivable: (Pocket) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
     val settings = state.settings
 
-    var showNewGoalDialog by remember { mutableStateOf(false) }
-    var contributeTarget by remember { mutableStateOf<Goal?>(null) }
-    var deleteGoalTarget by remember { mutableStateOf<Goal?>(null) }
-    var showNewPocketDialog by remember { mutableStateOf(false) }
+    var showNewGoalDialog by rememberSaveable { mutableStateOf(false) }
+    var contributeGoalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var withdrawGoalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteGoalId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var receivablesExpanded by remember { mutableStateOf(false) }
-
-    val mainPockets = remember(state.pockets) {
-        state.pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }
-    }
-    val receivablePockets = remember(state.pockets) {
-        state.pockets.filter { it.kindEnum == PocketKind.RECEIVABLE }
-    }
-    val pendingLoanCount = remember(receivablePockets) {
-        receivablePockets.count { !it.settled && it.balancePrimary > 0.0 }
-    }
+    val contributeTarget = contributeGoalId?.let { id -> state.goals.firstOrNull { it.id == id } }
+    val withdrawTarget = withdrawGoalId?.let { id -> state.goals.firstOrNull { it.id == id } }
+    val deleteGoalTarget = deleteGoalId?.let { id -> state.goals.firstOrNull { it.id == id } }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -117,8 +110,7 @@ fun AhorroScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-
-            // 1. TUS METAS DE AHORRO (Top)
+            // 1. Header exclusively for Savings Goals + "+ Nueva Meta"
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -126,16 +118,19 @@ fun AhorroScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Tus Metas de Ahorro",
+                        text = "Metas de Ahorro",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    OutlinedButton(
+                    Button(
                         onClick = { showNewGoalDialog = true },
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ext.cardBorder),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldPrimary,
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("goals_add_button")
@@ -143,15 +138,64 @@ fun AhorroScreen(
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "Nueva meta",
-                            tint = EmeraldPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Nueva", color = EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                        Text("Nueva Meta", fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
+            // 2. Clean recommendation card: separate account / Binance tip
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = ext.amberSoft.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, AmberAlert.copy(alpha = 0.38f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("goals_protection_tip_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AmberAlert.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lightbulb,
+                                contentDescription = "Consejo para proteger tu meta",
+                                tint = AmberAlert,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "💡 Consejo para proteger tu meta",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Se recomienda mantener el dinero de tus ahorros en una cuenta aparte de tu cuenta principal de gastos diarios, o en un banco o billetera separada como Binance, para evitar gastarlo por accidente.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Goals list or clean empty state
             if (state.goals.isEmpty()) {
                 item {
                     Surface(
@@ -163,7 +207,7 @@ fun AhorroScreen(
                             .testTag("goals_empty_state")
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier.padding(22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -171,7 +215,7 @@ fun AhorroScreen(
                                 imageVector = Icons.Rounded.Flag,
                                 contentDescription = null,
                                 tint = ext.textSecondary,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(30.dp)
                             )
                             Text(
                                 text = "Aún no tienes metas de ahorro",
@@ -179,7 +223,7 @@ fun AhorroScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Toca \"Nueva\" para crear una meta y seguir tu progreso.",
+                                text = "Toca \"+ Nueva Meta\" para crear una meta y seguir tu progreso.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ext.textSecondary
                             )
@@ -247,7 +291,7 @@ fun AhorroScreen(
                                         color = EmeraldPrimary
                                     )
                                     IconButton(
-                                        onClick = { deleteGoalTarget = goal },
+                                        onClick = { deleteGoalId = goal.id },
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
                                             .size(40.dp)
@@ -263,15 +307,10 @@ fun AhorroScreen(
                                 }
                             }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-                        AnimatedEmeraldProgressBar(progress = goal.progressFraction)
-                        Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
+                            AnimatedEmeraldProgressBar(progress = goal.progressFraction)
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             Column {
                                 Text(
                                     text = "${formatCurrency(goal.savedPrimary, settings.primaryCurrency)} de ${formatCurrency(goal.targetPrimary, settings.primaryCurrency)}",
@@ -286,285 +325,60 @@ fun AhorroScreen(
                                 )
                             }
 
-                            Button(
-                                onClick = { contributeTarget = goal },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = EmeraldPrimary,
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Savings,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Abonar", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-            }
+                            Spacer(modifier = Modifier.height(12.dp))
 
-            // 2. BOLSILLOS (Below Goals, clean cards without duplicate subtitle text)
-            item {
-                Spacer(modifier = Modifier.height(4.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Bolsillos",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "Total: ${formatCurrency(state.totalBalancePrimary, settings.primaryCurrency)} · ${ExactCurrencyMath.formatBsVe(ExactCurrencyMath.convertUsdToBs(state.totalBalancePrimary, settings.exchangeRate))}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ext.textSecondary
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = onOpenIncomeSplit,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("pockets_income_split_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CallSplit,
-                                    contentDescription = "Repartir ingreso",
-                                    tint = EmeraldPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Repartir", color = EmeraldPrimary, style = MaterialTheme.typography.labelLarge)
-                            }
-                            OutlinedButton(
-                                onClick = { showNewPocketDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, ext.cardBorder),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("pockets_add_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Nuevo bolsillo",
-                                    tint = EmeraldPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text("Nuevo", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-            }
-
-            items(mainPockets, key = { "pocket_${it.id}" }) { pocket ->
-                val accent = when (pocket.kindEnum) {
-                    PocketKind.SAVINGS -> EmeraldPrimary
-                    PocketKind.FIXED -> SkyInfo
-                    PocketKind.FREE -> AmberAlert
-                    PocketKind.RECEIVABLE -> VioletAccent
-                }
-                val icon = when (pocket.kindEnum) {
-                    PocketKind.SAVINGS -> Icons.Rounded.Shield
-                    PocketKind.FIXED -> Icons.Rounded.Home
-                    PocketKind.FREE -> Icons.Rounded.AutoAwesome
-                    PocketKind.RECEIVABLE -> Icons.Rounded.Handshake
-                }
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, ext.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(accent.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = pocket.name,
-                                tint = accent,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = pocket.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = accent.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = "${pocket.allocationPercent}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accent,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = formatCurrency(pocket.balancePrimary, settings.primaryCurrency),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = ExactCurrencyMath.formatBsVe(
-                                    ExactCurrencyMath.convertUsdToBs(pocket.balancePrimary, settings.exchangeRate)
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.textSecondary
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. COLLAPSIBLE: Préstamos por cobrar
-            item {
-                Spacer(modifier = Modifier.height(2.dp))
-                CollapsibleSectionHeader(
-                    title = "Préstamos por cobrar",
-                    summary = if (pendingLoanCount > 0) {
-                        "$pendingLoanCount pendiente(s) · ${formatCurrency(state.totalReceivablePrimary, settings.primaryCurrency)}"
-                    } else {
-                        "Sin cobros pendientes"
-                    },
-                    accent = VioletAccent,
-                    icon = Icons.Rounded.Handshake,
-                    expanded = receivablesExpanded,
-                    onToggle = { receivablesExpanded = !receivablesExpanded },
-                    tag = "ahorro_receivables_toggle"
-                )
-            }
-
-            item {
-                AnimatedVisibility(visible = receivablesExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (receivablePockets.isEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, ext.cardBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                OutlinedButton(
+                                    onClick = { withdrawGoalId = goal.id },
+                                    enabled = goal.savedPrimary > 0.0,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (goal.savedPrimary > 0.0) AmberAlert.copy(alpha = 0.65f) else ext.cardBorder
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("withdraw_goal_button_${goal.id}")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Handshake,
+                                        imageVector = Icons.Rounded.Remove,
                                         contentDescription = null,
-                                        tint = VioletAccent
+                                        tint = if (goal.savedPrimary > 0.0) AmberAlert else ext.textSecondary,
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Registra préstamos desde \"Nuevo\" en Bolsillos para no olvidar cobrarlos.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ext.textSecondary
+                                        text = "- Retirar",
+                                        color = if (goal.savedPrimary > 0.0) AmberAlert else ext.textSecondary,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
-                            }
-                        } else {
-                            receivablePockets.forEach { loan ->
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, ext.cardBorder),
-                                    modifier = Modifier.fillMaxWidth()
+
+                                Button(
+                                    onClick = { contributeGoalId = goal.id },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldPrimary,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("contribute_goal_button_${goal.id}")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(VioletAccent.copy(alpha = 0.16f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (loan.settled) Icons.Rounded.CheckCircle else Icons.Rounded.Handshake,
-                                                contentDescription = loan.name,
-                                                tint = if (loan.settled) EmeraldPrimary else VioletAccent,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = loan.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = if (loan.settled) "Cobrado" else "Deudor: ${loan.debtorName ?: "Amigo"}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (loan.settled) EmeraldPrimary else ext.textSecondary
-                                            )
-                                        }
-                                        if (!loan.settled && loan.balancePrimary > 0.0) {
-                                            Column(horizontalAlignment = Alignment.End) {
-                                                Text(
-                                                    text = formatCurrency(loan.balancePrimary, settings.primaryCurrency),
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = VioletAccent
-                                                )
-                                                TextButton(
-                                                    onClick = { onSettleReceivable(loan) },
-                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                                ) {
-                                                    Text("Marcar cobrado", color = EmeraldPrimary)
-                                                }
-                                            }
-                                        } else {
-                                            Text(
-                                                text = "Saldado",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = EmeraldPrimary
-                                            )
-                                        }
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.Savings,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("+ Abonar", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -589,11 +403,24 @@ fun AhorroScreen(
         ContributeGoalDialog(
             goal = goal,
             currency = settings.primaryCurrency,
-            onDismiss = { contributeTarget = null },
+            onDismiss = { contributeGoalId = null },
             onConfirm = { amount ->
                 onContributeGoal(goal, amount)
-                contributeTarget = null
+                contributeGoalId = null
             }
+        )
+    }
+
+    withdrawTarget?.let { goal ->
+        WithdrawGoalSheet(
+            goal = goal,
+            settings = settings,
+            onConfirmWithdraw = { rawAmount, monedaInput, reason, transferToAvailable ->
+                onWithdrawGoal(goal, rawAmount, monedaInput, reason, transferToAvailable) {
+                    withdrawGoalId = null
+                }
+            },
+            onDismiss = { withdrawGoalId = null }
         )
     }
 
@@ -601,87 +428,12 @@ fun AhorroScreen(
         DeleteGoalConfirmationDialog(
             goal = goal,
             currency = settings.primaryCurrency,
-            onDismiss = { deleteGoalTarget = null },
+            onDismiss = { deleteGoalId = null },
             onConfirm = {
                 onDeleteGoal(goal)
-                deleteGoalTarget = null
+                deleteGoalId = null
             }
         )
-    }
-
-    if (showNewPocketDialog) {
-        NewPocketDialog(
-            currency = settings.primaryCurrency,
-            onDismiss = { showNewPocketDialog = false },
-            onConfirm = { name, kind, pct, bal, debtor ->
-                onCreatePocket(name, kind, pct, bal, debtor)
-                showNewPocketDialog = false
-            }
-        )
-    }
-}
-
-@Composable
-private fun CollapsibleSectionHeader(
-    title: String,
-    summary: String,
-    accent: Color,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    tag: String
-) {
-    val ext = LocalExtendedColors.current
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, ext.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onToggle)
-            .testTag(tag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ext.textSecondary
-                )
-            }
-            Icon(
-                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = if (expanded) "Contraer $title" else "Desplegar $title",
-                tint = ext.textSecondary
-            )
-        }
     }
 }
 
@@ -691,12 +443,18 @@ private fun NewGoalDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, Double, String) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var targetText by remember { mutableStateOf("1000") }
-    var dateText by remember { mutableStateOf("2027-06-01") }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var title by rememberSaveable { mutableStateOf("") }
+    var targetText by rememberSaveable { mutableStateOf("1000") }
+    var dateText by rememberSaveable { mutableStateOf("2027-06-01") }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { /* No cerrar automáticamente al bajar el teclado */ },
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
         title = { Text("Nueva Meta de Ahorro") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -705,13 +463,26 @@ private fun NewGoalDialog(
                     onValueChange = { title = it },
                     label = { Text("Nombre de la meta") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = targetText,
                     onValueChange = { targetText = it },
                     label = { Text("Objetivo ($currency)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    ),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -719,6 +490,13 @@ private fun NewGoalDialog(
                     value = dateText,
                     onValueChange = { dateText = it },
                     label = { Text("Fecha límite (YYYY-MM-DD)") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    ),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -727,7 +505,7 @@ private fun NewGoalDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val target = targetText.toDoubleOrNull() ?: 0.0
+                    val target = parseFlexibleDecimal(targetText) ?: 0.0
                     if (title.isNotBlank() && target > 0.0) {
                         onConfirm(title.trim(), target, dateText.trim())
                     }
@@ -750,16 +528,31 @@ private fun ContributeGoalDialog(
     onDismiss: () -> Unit,
     onConfirm: (Double) -> Unit
 ) {
-    var amountText by remember { mutableStateOf("25") }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var amountText by rememberSaveable(goal.id) { mutableStateOf("25") }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { /* No cerrar automáticamente al bajar el teclado */ },
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
         title = { Text("Abonar a ${goal.title}") },
         text = {
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { amountText = it },
                 label = { Text("Monto a abonar ($currency)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                ),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -767,7 +560,7 @@ private fun ContributeGoalDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val amt = amountText.toDoubleOrNull() ?: 0.0
+                    val amt = parseFlexibleDecimal(amountText) ?: 0.0
                     if (amt > 0.0) onConfirm(amt)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
@@ -795,7 +588,11 @@ private fun DeleteGoalConfirmationDialog(
         "¿Seguro que deseas eliminar la meta \"${goal.title}\"? Esta acción no se puede deshacer."
     }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { /* No cerrar automáticamente; usar botones explícitos */ },
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
         title = { Text("Eliminar meta") },
         text = {
             Text(
@@ -823,108 +620,6 @@ private fun DeleteGoalConfirmationDialog(
             ) {
                 Text("Cancelar")
             }
-        }
-    )
-}
-
-@Composable
-private fun NewPocketDialog(
-    currency: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String, PocketKind, Long, Double, String?) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var selectedKind by remember { mutableStateOf(PocketKind.SAVINGS) }
-    var percentText by remember { mutableStateOf("15") }
-    var balanceText by remember { mutableStateOf("0") }
-    var debtorName by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Nuevo Bolsillo") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    listOf(PocketKind.SAVINGS, PocketKind.FIXED).forEach { k ->
-                        FilterChip(
-                            selected = selectedKind == k,
-                            onClick = { selectedKind = k },
-                            label = { Text(if (k == PocketKind.SAVINGS) "Ahorro" else "Fijo") }
-                        )
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    listOf(PocketKind.FREE, PocketKind.RECEIVABLE).forEach { k ->
-                        FilterChip(
-                            selected = selectedKind == k,
-                            onClick = { selectedKind = k },
-                            label = { Text(if (k == PocketKind.FREE) "Libre" else "Por Cobrar") }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(if (selectedKind == PocketKind.RECEIVABLE) "Concepto del préstamo" else "Nombre del bolsillo") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (selectedKind == PocketKind.RECEIVABLE) {
-                    OutlinedTextField(
-                        value = debtorName,
-                        onValueChange = { debtorName = it },
-                        label = { Text("¿Quién te debe?") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = percentText,
-                        onValueChange = { percentText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("% de reparto automático") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                OutlinedTextField(
-                    value = balanceText,
-                    onValueChange = { balanceText = it },
-                    label = { Text(if (selectedKind == PocketKind.RECEIVABLE) "Monto prestado ($currency)" else "Saldo inicial ($currency)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val bal = balanceText.toDoubleOrNull() ?: 0.0
-                    val pct = if (selectedKind == PocketKind.RECEIVABLE) 0L else (percentText.toLongOrNull() ?: 10L).coerceIn(0L, 100L)
-                    if (name.isNotBlank()) {
-                        onConfirm(
-                            name.trim(),
-                            selectedKind,
-                            pct,
-                            bal,
-                            debtorName.trim().takeIf { selectedKind == PocketKind.RECEIVABLE && it.isNotEmpty() }
-                        )
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-            ) {
-                Text("Crear", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
         }
     )
 }

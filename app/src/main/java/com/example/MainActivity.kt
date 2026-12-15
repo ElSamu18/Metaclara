@@ -60,7 +60,6 @@ import com.example.ui.components.MetaClaraHeader
 import com.example.ui.modals.CaptureSheet
 import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
-import com.example.ui.modals.IncomeSplitSheet
 import com.example.ui.modals.SupportTalentSheet
 import com.example.ui.screens.AhorroScreen
 import com.example.ui.screens.HomeScreen
@@ -202,12 +201,11 @@ fun MetaClaraAppShell(
     }
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.INICIO) }
-    var showCaptureSheet by remember { mutableStateOf(false) }
-    var initialCaptureKind by remember { mutableStateOf(TxKind.EXPENSE) }
-    var editingTransaction by remember { mutableStateOf<TransactionItem?>(null) }
-    var showIncomeSplitSheet by remember { mutableStateOf(false) }
-    var showExchangeRateSheet by remember { mutableStateOf(false) }
-    var showSupportSheet by remember { mutableStateOf(false) }
+    var showCaptureSheet by rememberSaveable { mutableStateOf(false) }
+    var initialCaptureKindName by rememberSaveable { mutableStateOf(TxKind.EXPENSE.name) }
+    var editingTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showExchangeRateSheet by rememberSaveable { mutableStateOf(false) }
+    var showSupportSheet by rememberSaveable { mutableStateOf(false) }
     var revisitingOnboarding by rememberSaveable { mutableStateOf(false) }
     var revisitPage by rememberSaveable { mutableIntStateOf(0) }
 
@@ -367,12 +365,12 @@ fun MetaClaraAppShell(
                                     state = data,
                                     onOpenCapture = {
                                         viewModel.resetCaptureState()
-                                        initialCaptureKind = TxKind.EXPENSE
+                                        initialCaptureKindName = TxKind.EXPENSE.name
                                         showCaptureSheet = true
                                     },
                                     onOpenSavingsTab = { currentTab = MainTab.AHORRO },
                                     onOpenAllMovements = { currentTab = MainTab.RESUMEN },
-                                    onEditTransaction = { editingTransaction = it },
+                                    onEditTransaction = { editingTransactionId = it.id },
                                     onDeleteTransaction = { viewModel.deleteTransaction(it) }
                                 )
 
@@ -384,14 +382,19 @@ fun MetaClaraAppShell(
                                     onContributeGoal = { goal, amt ->
                                         viewModel.contributeToGoal(goal, amt)
                                     },
+                                    onWithdrawGoal = { goal, rawAmount, monedaInput, reason, transferToAvailable, onDone ->
+                                        viewModel.withdrawFromGoal(
+                                            goal = goal,
+                                            rawAmount = rawAmount,
+                                            monedaInput = monedaInput,
+                                            reason = reason,
+                                            transferToAvailable = transferToAvailable,
+                                            onComplete = onDone
+                                        )
+                                    },
                                     onDeleteGoal = { goal ->
                                         viewModel.deleteGoal(goal)
-                                    },
-                                    onOpenIncomeSplit = { showIncomeSplitSheet = true },
-                                    onCreatePocket = { name, kind, pct, bal, debtor ->
-                                        viewModel.createPocket(name, kind, pct, bal, debtor)
-                                    },
-                                    onSettleReceivable = { viewModel.settleReceivable(it) }
+                                    }
                                 )
 
                                 MainTab.RESUMEN -> ResumenScreen(
@@ -401,7 +404,7 @@ fun MetaClaraAppShell(
                                     onAcceptMicroChallenge = { report ->
                                         viewModel.acceptWeeklyMicroChallenge(report)
                                     },
-                                    onEditTransaction = { editingTransaction = it },
+                                    onEditTransaction = { editingTransactionId = it.id },
                                     onDeleteTransaction = { viewModel.deleteTransaction(it) },
                                     onOpenHelp = {
                                         revisitPage = 0
@@ -416,11 +419,13 @@ fun MetaClaraAppShell(
                         }
 
                         if (showCaptureSheet) {
+                            val resolvedInitialKind = TxKind.entries.firstOrNull {
+                                it.name == initialCaptureKindName
+                            } ?: TxKind.EXPENSE
                             CaptureSheet(
                                 settings = data.settings,
-                                pockets = data.pockets,
                                 captureState = captureAiState,
-                                initialKind = initialCaptureKind,
+                                initialKind = resolvedInitialKind,
                                 resolveRateForDate = { dateIso -> data.resolveRateForDate(dateIso) },
                                 onAnalyzeText = { text, kind -> viewModel.analyzeNaturalText(text, kind) },
                                 onAnalyzeVoiceText = { spoken, kind -> viewModel.analyzeVoiceText(spoken, kind) },
@@ -430,29 +435,25 @@ fun MetaClaraAppShell(
                                         showCaptureSheet = false
                                     }
                                 },
-                                onSaveManual = { title, amt, curr, cat, pocket, isAnt, kind, dateIso ->
+                                onSaveManual = { title, amt, curr, cat, isAnt, kind, dateIso ->
                                     viewModel.saveManualTransaction(
-                                        title, amt, curr, cat, pocket, isAnt, kind, dateIso
+                                        title, amt, curr, cat, isAnt, kind, dateIso
                                     ) { showCaptureSheet = false }
-                                },
-                                onDistributeIncome = { title, amt, curr, pcts, dateIso, cat ->
-                                    viewModel.distributeIncome(title, amt, curr, pcts, dateIso, cat) {
-                                        showCaptureSheet = false
-                                    }
                                 },
                                 onResetAiState = { viewModel.resetCaptureState() },
                                 onDismiss = { showCaptureSheet = false }
                             )
                         }
 
-                        val txToEdit = editingTransaction
+                        val txToEdit = editingTransactionId?.let { editId ->
+                            data.transactions.firstOrNull { it.id == editId }
+                        }
                         if (txToEdit != null) {
                             EditTransactionSheet(
                                 tx = txToEdit,
                                 settings = data.settings,
-                                pockets = data.pockets,
                                 resolveRateForDate = { dateIso -> data.resolveRateForDate(dateIso) },
-                                onSaveEdit = { oldTx, newTitle, newAmt, newMoneda, newKind, newCat, newPocket, isAnt, newDate ->
+                                onSaveEdit = { oldTx, newTitle, newAmt, newMoneda, newKind, newCat, isAnt, newDate ->
                                     viewModel.editTransaction(
                                         oldTx = oldTx,
                                         newTitle = newTitle,
@@ -460,27 +461,12 @@ fun MetaClaraAppShell(
                                         newMoneda = newMoneda,
                                         newKind = newKind,
                                         newCategory = newCat,
-                                        newPocket = newPocket,
                                         isAntExpense = isAnt,
                                         newDateIso = newDate,
-                                        onComplete = { editingTransaction = null }
+                                        onComplete = { editingTransactionId = null }
                                     )
                                 },
-                                onDismiss = { editingTransaction = null }
-                            )
-                        }
-
-                        if (showIncomeSplitSheet) {
-                            IncomeSplitSheet(
-                                settings = data.settings,
-                                pockets = data.pockets,
-                                resolveRateForDate = { dateIso -> data.resolveRateForDate(dateIso) },
-                                onConfirmSplit = { title, amt, curr, pcts, dateIso ->
-                                    viewModel.distributeIncome(title, amt, curr, pcts, dateIso) {
-                                        showIncomeSplitSheet = false
-                                    }
-                                },
-                                onDismiss = { showIncomeSplitSheet = false }
+                                onDismiss = { editingTransactionId = null }
                             )
                         }
 

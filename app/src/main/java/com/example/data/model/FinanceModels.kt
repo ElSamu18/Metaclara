@@ -124,7 +124,7 @@ data class TransactionItem(
     val exchangeRateUsed: Double = 1.0,
     val category: String = "Comida",
     val pocketId: String = "",
-    val pocketName: String = "Fondo Libre",
+    val pocketName: String = "",
     val antExpense: Boolean = false,
     val source: String = TxSource.MANUAL.name,
     val merchantRef: String? = null,
