@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,7 +58,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.CategoryBreakdownItem
 import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
@@ -397,20 +400,46 @@ fun ResumenScreen(
                         }
                     }
 
-                    // Type filter chips: Todos | Ingresos | Egresos
+                    // Type filter chips: Todos | Ingresos | Egresos | Traspasos
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         ResumenTypeFilter.entries.forEach { filter ->
-                            FilterChip(
-                                selected = typeFilter == filter,
-                                onClick = { typeFilter = filter },
-                                label = { Text(filter.label) },
-                                modifier = Modifier.testTag("resumen_type_${filter.name.lowercase()}")
-                            )
+                            val selected = typeFilter == filter
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                border = if (selected) null else BorderStroke(1.dp, ext.cardBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { typeFilter = filter }
+                                    .testTag("resumen_type_${filter.name.lowercase()}")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = filter.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip
+                                    )
+                                }
+                            }
                         }
                     }
 

@@ -3,6 +3,7 @@ package com.example.ui.modals
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +54,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.DailyRate
 import com.example.data.model.RateOrigin
 import com.example.data.model.UserSettings
+import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
@@ -107,21 +111,20 @@ fun ExchangeRateSheet(
     }
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        val isKeyboardOpen = LocalModalKeyboardOpen.current
+
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 2.dp else 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Monedas y Tasa de Cambio",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = if (isKeyboardOpen) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
@@ -138,6 +141,15 @@ fun ExchangeRateSheet(
                     )
                 }
             }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 4.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isKeyboardOpen) 10.dp else 12.dp)
+            ) {
 
             // Current source status pill + 1-tap auto-fetch button
             Surface(
@@ -242,6 +254,7 @@ fun ExchangeRateSheet(
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus()
                     .testTag("exchange_rate_input")
             )
 
@@ -260,26 +273,10 @@ fun ExchangeRateSheet(
                     }
                 ),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Button(
-                onClick = {
-                    val r = parsedRate ?: settings.exchangeRate
-                    val d = parsedLimit ?: settings.dailyLimitPrimary
-                    onSave(primaryCurr, secondaryCurr, r, d)
-                    onDismiss()
-                },
-                enabled = (parsedRate ?: 0.0) > 0.0,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("save_exchange_rate_button")
-            ) {
-                Text("Guardar tasa manual y límites", color = Color.White, fontWeight = FontWeight.Bold)
-            }
+                    .bringIntoViewOnFocus()
+            )
 
             if (rateHistory.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -320,7 +317,33 @@ fun ExchangeRateSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            HorizontalDivider(color = ext.cardBorder)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp)
+            ) {
+                Button(
+                    onClick = {
+                        val r = parsedRate ?: settings.exchangeRate
+                        val d = parsedLimit ?: settings.dailyLimitPrimary
+                        onSave(primaryCurr, secondaryCurr, r, d)
+                        onDismiss()
+                    },
+                    enabled = (parsedRate ?: 0.0) > 0.0,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("save_exchange_rate_button")
+                ) {
+                    Text("Guardar tasa manual y límites", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }

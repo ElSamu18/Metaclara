@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,7 +60,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Goal
 import com.example.data.model.UserSettings
+import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.components.formatCurrency
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
@@ -115,30 +118,31 @@ fun ContributeGoalSheet(
     val canConfirm = parsedAmount > 0.0 && !insufficientAvailable
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        val isKeyboardOpen = LocalModalKeyboardOpen.current
+
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 2.dp else 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Abonar a meta",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = if (isKeyboardOpen) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        text = goal.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = EmeraldPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    if (!isKeyboardOpen) {
+                        Text(
+                            text = goal.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = EmeraldPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onDismiss,
@@ -153,6 +157,15 @@ fun ContributeGoalSheet(
                     )
                 }
             }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 4.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isKeyboardOpen) 10.dp else 12.dp)
+            ) {
 
             // Current Goal Progress + Available Balance pill
             Surface(
@@ -221,6 +234,7 @@ fun ContributeGoalSheet(
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
+                        .bringIntoViewOnFocus()
                         .testTag("contribute_goal_amount_input")
                 )
 
@@ -393,12 +407,22 @@ fun ContributeGoalSheet(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .bringIntoViewOnFocus()
                             .testTag("contribute_goal_concept_input")
                     )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+
+            HorizontalDivider(color = ext.cardBorder)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
@@ -438,8 +462,6 @@ fun ContributeGoalSheet(
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }

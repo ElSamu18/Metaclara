@@ -76,6 +76,7 @@ import com.example.data.remote.ExchangeRateService
 import com.example.data.remote.FetchRatesResult
 import com.example.ui.components.BrandLogo
 import com.example.ui.components.BrandLogoVariant
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
@@ -548,6 +549,7 @@ private fun StepOneProfile(
             ),
             modifier = Modifier
                 .fillMaxWidth()
+                .bringIntoViewOnFocus()
                 .testTag("setup_name_input")
         )
 
@@ -667,6 +669,7 @@ private fun StepTwoDailyRules(
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
+                .bringIntoViewOnFocus()
                 .testTag("setup_daily_limit_input")
         )
 
@@ -694,6 +697,7 @@ private fun StepTwoDailyRules(
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus()
                     .testTag("setup_initial_balance_input")
             )
         }
@@ -799,6 +803,7 @@ private fun StepThreeFirstGoal(
             ),
             modifier = Modifier
                 .fillMaxWidth()
+                .bringIntoViewOnFocus()
                 .testTag("setup_goal_title_input")
         )
 
@@ -822,6 +827,7 @@ private fun StepThreeFirstGoal(
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
+                .bringIntoViewOnFocus()
                 .testTag("setup_goal_target_input")
         )
 

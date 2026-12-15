@@ -1,16 +1,20 @@
 package com.example.ui.components
 
 import android.view.WindowManager
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -19,31 +23,88 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.example.ui.theme.LocalExtendedColors
+import kotlinx.coroutines.delay
+
+/**
+ * Exposes whether the virtual keyboard (IME) is currently open inside a
+ * [PersistentBottomSheetDialog], allowing modal headers and vertical spacing
+ * to compact automatically while the user types.
+ */
+val LocalModalKeyboardOpen = compositionLocalOf { false }
+
+/**
+ * Automatically scrolls the nearest scrollable ancestor so the focused input field
+ * (plus [extraBottomPadding] breathing room) stays centered and visible above the
+ * virtual keyboard and pinned modal action bar.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.bringIntoViewOnFocus(extraBottomPadding: Dp = 20.dp): Modifier = composed {
+    val requester = remember { BringIntoViewRequester() }
+    val density = LocalDensity.current
+    val extraBottomPx = with(density) { extraBottomPadding.toPx() }
+    var isFocused by remember { mutableStateOf(false) }
+    var fieldSize by remember { mutableStateOf(IntSize.Zero) }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val isKeyboardOpen = imeBottomPx > 0
+
+    LaunchedEffect(isFocused, isKeyboardOpen, imeBottomPx) {
+        if (isFocused) {
+            delay(160L)
+            val width = fieldSize.width.toFloat().coerceAtLeast(1f)
+            val height = fieldSize.height.toFloat().coerceAtLeast(1f) + extraBottomPx
+            requester.bringIntoView(Rect(0f, 0f, width, height))
+        }
+    }
+
+    this
+        .bringIntoViewRequester(requester)
+        .onSizeChanged { fieldSize = it }
+        .onFocusChanged { focusState ->
+            isFocused = focusState.isFocused
+        }
+}
 
 /**
  * Bottom-sheet style modal backed by a persistent [Dialog] that NEVER closes when
  * the user lowers/dismisses the soft keyboard or taps outside on the backdrop.
- * Tapping outside only clears input focus and hides the keyboard; closing happens
- * only via explicit user actions (close icon, cancel button, or save/next).
+ * Adapts dynamically to the visible viewport above the virtual keyboard (IME):
+ * - Constrains max height to the exact available space above Gboard
+ * - Shifts alignment to TopCenter with compact spacing when the keyboard opens
+ * - Rounds all corners cleanly while floating above the keyboard
  */
 @Composable
 fun PersistentBottomSheetDialog(
@@ -54,6 +115,9 @@ fun PersistentBottomSheetDialog(
     val ext = LocalExtendedColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val isKeyboardOpen = imeBottomPx > 0
 
     Dialog(
         onDismissRequest = { /* Intentionally ignored so keyboard/back/outside tap never auto-closes */ },
@@ -73,7 +137,7 @@ fun PersistentBottomSheetDialog(
             }
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.56f))
@@ -85,39 +149,57 @@ fun PersistentBottomSheetDialog(
                     keyboardController?.hide()
                 }
                 .statusBarsPadding()
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
-            contentAlignment = Alignment.BottomCenter
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                .padding(
+                    horizontal = if (isKeyboardOpen) 8.dp else 0.dp,
+                    vertical = if (isKeyboardOpen) 8.dp else 0.dp
+                ),
+            contentAlignment = if (isKeyboardOpen) Alignment.TopCenter else Alignment.BottomCenter
         ) {
+            val availableHeight = (maxHeight - if (isKeyboardOpen) 4.dp else 0.dp).coerceAtLeast(180.dp)
+            val sheetShape = if (isKeyboardOpen) {
+                RoundedCornerShape(24.dp)
+            } else {
+                RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            }
+
             Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                shape = sheetShape,
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 6.dp,
                 modifier = modifier
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
+                    .heightIn(max = availableHeight)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { /* Consume taps inside the sheet so they don't hit the backdrop */ }
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 4.dp),
-                        contentAlignment = Alignment.Center
+                CompositionLocalProvider(LocalModalKeyboardOpen provides isKeyboardOpen) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(ext.textSecondary.copy(alpha = 0.35f))
-                        )
+                        if (isKeyboardOpen) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp, bottom = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(36.dp)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(ext.textSecondary.copy(alpha = 0.35f))
+                                )
+                            }
+                        }
+                        content()
                     }
-                    content()
                 }
             }
         }

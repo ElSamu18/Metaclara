@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.data.model.UserSettings
+import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
@@ -121,21 +124,20 @@ fun EditTransactionSheet(
     )
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        val isKeyboardOpen = LocalModalKeyboardOpen.current
+
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 2.dp else 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Editar movimiento",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = if (isKeyboardOpen) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
@@ -152,6 +154,15 @@ fun EditTransactionSheet(
                     )
                 }
             }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 4.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isKeyboardOpen) 10.dp else 12.dp)
+            ) {
 
             // - Egreso | + Ingreso top toggle
             Surface(
@@ -205,6 +216,7 @@ fun EditTransactionSheet(
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewOnFocus()
                     .testTag("edit_tx_title_input")
             )
 
@@ -230,6 +242,7 @@ fun EditTransactionSheet(
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
+                        .bringIntoViewOnFocus()
                         .testTag("edit_tx_amount_input")
                 )
 
@@ -323,7 +336,16 @@ fun EditTransactionSheet(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+
+            HorizontalDivider(color = ext.cardBorder)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
@@ -362,7 +384,6 @@ fun EditTransactionSheet(
                     Text("Guardar cambios", fontWeight = FontWeight.Bold)
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }

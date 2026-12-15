@@ -34,6 +34,14 @@ jobs:
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Verify AndroidManifest adjustResize soft input mode
+        run: |
+          if ! grep -q 'android:windowSoftInputMode="adjustResize"' app/src/main/AndroidManifest.xml; then
+            echo "ERROR: android:windowSoftInputMode=\"adjustResize\" missing in app/src/main/AndroidManifest.xml"
+            exit 1
+          fi
+          echo "Verified android:windowSoftInputMode=\"adjustResize\" in app/src/main/AndroidManifest.xml"
+
       - name: Build Debug APK
         run: |
           if [ -f ./gradlew ]; then

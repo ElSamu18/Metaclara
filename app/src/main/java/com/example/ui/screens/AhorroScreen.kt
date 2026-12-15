@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +66,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Goal
 import com.example.ui.components.AnimatedEmeraldProgressBar
+import com.example.ui.components.LocalModalKeyboardOpen
+import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.components.formatCurrency
 import com.example.ui.modals.ContributeGoalSheet
 import com.example.ui.modals.WithdrawGoalSheet
@@ -361,7 +368,7 @@ fun AhorroScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "- Retirar",
+                                        text = "Retirar",
                                         color = if (goal.savedPrimary > 0.0) AmberAlert else ext.textSecondary,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -453,21 +460,55 @@ private fun NewGoalDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, Double, String) -> Unit
 ) {
+    val ext = LocalExtendedColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var title by rememberSaveable { mutableStateOf("") }
     var targetText by rememberSaveable { mutableStateOf("1000") }
     var dateText by rememberSaveable { mutableStateOf("2027-06-01") }
+    val parsedTarget = parseFlexibleDecimal(targetText) ?: 0.0
+    val canConfirm = title.isNotBlank() && parsedTarget > 0.0
 
-    AlertDialog(
-        onDismissRequest = { /* No cerrar automáticamente al bajar el teclado */ },
-        properties = DialogProperties(
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false
-        ),
-        title = { Text("Nueva Meta de Ahorro") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    PersistentBottomSheetDialog(onDismiss = onDismiss) {
+        val isKeyboardOpen = LocalModalKeyboardOpen.current
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 2.dp else 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Nueva Meta de Ahorro",
+                    style = if (isKeyboardOpen) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("new_goal_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cerrar",
+                        tint = ext.textSecondary
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 4.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isKeyboardOpen) 10.dp else 12.dp)
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -480,7 +521,10 @@ private fun NewGoalDialog(
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
+                        .testTag("new_goal_title_input")
                 )
                 OutlinedTextField(
                     value = targetText,
@@ -494,7 +538,10 @@ private fun NewGoalDialog(
                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     ),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
+                        .testTag("new_goal_target_input")
                 )
                 OutlinedTextField(
                     value = dateText,
@@ -508,27 +555,54 @@ private fun NewGoalDialog(
                         }
                     ),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewOnFocus()
+                        .testTag("new_goal_date_input")
                 )
+                Spacer(modifier = Modifier.height(4.dp))
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val target = parseFlexibleDecimal(targetText) ?: 0.0
-                    if (title.isNotBlank() && target > 0.0) {
-                        onConfirm(title.trim(), target, dateText.trim())
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+
+            HorizontalDivider(color = ext.cardBorder)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Crear Meta", color = Color.White)
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(50.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("new_goal_cancel_button")
+                ) {
+                    Text("Cancelar")
+                }
+                Button(
+                    onClick = {
+                        if (canConfirm) {
+                            onConfirm(title.trim(), parsedTarget, dateText.trim())
+                        }
+                    },
+                    enabled = canConfirm,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("new_goal_confirm_button")
+                ) {
+                    Text("Crear Meta", fontWeight = FontWeight.Bold)
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
         }
-    )
+    }
 }
 
 @Composable

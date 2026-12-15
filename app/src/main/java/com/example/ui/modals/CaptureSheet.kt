@@ -46,6 +46,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,7 +84,9 @@ import com.example.data.model.ParsedCaptureItem
 import com.example.data.model.TxKind
 import com.example.data.model.TxSource
 import com.example.data.model.UserSettings
+import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
@@ -142,95 +145,100 @@ fun CaptureSheet(
     val activeAccent = if (selectedKind == TxKind.INCOME) EmeraldPrimary else CoralDanger
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Registrar movimiento",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("capture_sheet_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Cerrar",
-                        tint = ext.textSecondary
-                    )
-                }
-            }
+        val isKeyboardOpen = LocalModalKeyboardOpen.current
 
-            // Unified Top Selector: Gasto (Coral) | Ingreso (Emerald)
-            if (captureState !is CaptureAiState.ReadyToConfirm) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = ext.surfaceElevated,
-                    border = BorderStroke(1.dp, ext.cardBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("capture_kind_selector")
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = if (isKeyboardOpen) 2.dp else 6.dp, bottom = if (isKeyboardOpen) 4.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isKeyboardOpen) 6.dp else 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(modifier = Modifier.padding(4.dp)) {
-                        listOf(
-                            Triple(TxKind.EXPENSE, "Gasto", CoralDanger),
-                            Triple(TxKind.INCOME, "Ingreso", EmeraldPrimary)
-                        ).forEach { (kind, label, color) ->
-                            val selected = selectedKind == kind
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) color else Color.Transparent)
-                                    .clickable {
-                                        selectedKind = kind
-                                        if (captureState is CaptureAiState.Error) onResetAiState()
-                                    }
-                                    .padding(vertical = 10.dp)
-                                    .testTag(if (kind == TxKind.EXPENSE) "capture_kind_expense" else "capture_kind_income"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else ext.textSecondary
-                                )
-                            }
-                        }
+                    Text(
+                        text = "Registrar movimiento",
+                        style = if (isKeyboardOpen) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("capture_sheet_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cerrar",
+                            tint = ext.textSecondary
+                        )
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CaptureTab.entries.forEach { tab ->
-                        FilterChip(
-                            selected = selectedTab == tab,
-                            onClick = {
-                                selectedTab = tab
-                                if (captureState is CaptureAiState.Error) onResetAiState()
-                            },
-                            label = { Text(tab.label) },
-                            modifier = Modifier.testTag("capture_tab_${tab.name.lowercase()}")
-                        )
+                // Unified Top Selector: Gasto (Coral) | Ingreso (Emerald)
+                if (captureState !is CaptureAiState.ReadyToConfirm) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = ext.surfaceElevated,
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("capture_kind_selector")
+                    ) {
+                        Row(modifier = Modifier.padding(4.dp)) {
+                            listOf(
+                                Triple(TxKind.EXPENSE, "Gasto", CoralDanger),
+                                Triple(TxKind.INCOME, "Ingreso", EmeraldPrimary)
+                            ).forEach { (kind, label, color) ->
+                                val selected = selectedKind == kind
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) color else Color.Transparent)
+                                        .clickable {
+                                            selectedKind = kind
+                                            if (captureState is CaptureAiState.Error) onResetAiState()
+                                        }
+                                        .padding(vertical = if (isKeyboardOpen) 6.dp else 10.dp)
+                                        .testTag(if (kind == TxKind.EXPENSE) "capture_kind_expense" else "capture_kind_income"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Color.White else ext.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CaptureTab.entries.forEach { tab ->
+                            FilterChip(
+                                selected = selectedTab == tab,
+                                onClick = {
+                                    selectedTab = tab
+                                    if (captureState is CaptureAiState.Error) onResetAiState()
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("capture_tab_${tab.name.lowercase()}")
+                            )
+                        }
                     }
                 }
             }
@@ -244,7 +252,8 @@ fun CaptureSheet(
                     onCancel = onResetAiState,
                     onConfirmAll = { confirmedItems ->
                         onConfirmAiItems(confirmedItems, captureState.source)
-                    }
+                    },
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
                 when (selectedTab) {
@@ -254,7 +263,8 @@ fun CaptureSheet(
                         isLoading = captureState is CaptureAiState.Loading,
                         loadingLabel = (captureState as? CaptureAiState.Loading)?.label,
                         errorMessage = (captureState as? CaptureAiState.Error)?.message,
-                        onAnalyzeText = { text -> onAnalyzeText(text, selectedKind) }
+                        onAnalyzeText = { text -> onAnalyzeText(text, selectedKind) },
+                        modifier = Modifier.weight(1f, fill = false)
                     )
 
                     CaptureTab.VOICE -> VoiceCaptureSection(
@@ -263,7 +273,8 @@ fun CaptureSheet(
                         isLoading = captureState is CaptureAiState.Loading,
                         loadingLabel = (captureState as? CaptureAiState.Loading)?.label,
                         errorMessage = (captureState as? CaptureAiState.Error)?.message,
-                        onAnalyzeVoiceText = { spoken -> onAnalyzeVoiceText(spoken, selectedKind) }
+                        onAnalyzeVoiceText = { spoken -> onAnalyzeVoiceText(spoken, selectedKind) },
+                        modifier = Modifier.weight(1f, fill = false)
                     )
 
                     CaptureTab.OCR -> OcrCaptureSection(
@@ -273,7 +284,8 @@ fun CaptureSheet(
                         isLoading = captureState is CaptureAiState.Loading,
                         loadingLabel = (captureState as? CaptureAiState.Loading)?.label,
                         errorMessage = (captureState as? CaptureAiState.Error)?.message,
-                        onAnalyzeImage = { bmp -> onAnalyzeImage(bmp, selectedKind) }
+                        onAnalyzeImage = { bmp -> onAnalyzeImage(bmp, selectedKind) },
+                        modifier = Modifier.weight(1f, fill = false)
                     )
 
                     CaptureTab.MANUAL -> ManualCaptureSection(
@@ -281,12 +293,11 @@ fun CaptureSheet(
                         accent = activeAccent,
                         settings = settings,
                         resolveRateForDate = resolveRateForDate,
-                        onSaveManual = onSaveManual
+                        onSaveManual = onSaveManual,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
@@ -298,9 +309,11 @@ private fun TextCaptureSection(
     isLoading: Boolean,
     loadingLabel: String?,
     errorMessage: String?,
-    onAnalyzeText: (String) -> Unit
+    onAnalyzeText: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
+    val isKeyboardOpen = LocalModalKeyboardOpen.current
     var inputText by rememberSaveable { mutableStateOf("") }
     val isIncome = selectedKind == TxKind.INCOME
     val exampleText = if (isIncome) {
@@ -309,64 +322,81 @@ private fun TextCaptureSection(
         "Gasté \$8.50 en almuerzo y 1.500 Bs en café"
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = if (isIncome) {
-                "Escribe uno o varios ingresos en lenguaje natural:"
-            } else {
-                "Escribe uno o varios egresos en lenguaje natural:"
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = ext.textSecondary
-        )
-
-        OutlinedTextField(
-            value = inputText,
-            onValueChange = { inputText = it },
-            placeholder = { Text("Ej. $exampleText") },
-            minLines = 3,
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
-                .testTag("capture_natural_text_input")
-        )
-
-        TextButton(
-            onClick = { inputText = exampleText },
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 4.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isKeyboardOpen) 8.dp else 10.dp)
         ) {
-            Text("Usar ejemplo: \"$exampleText\"", color = accent)
-        }
-
-        if (errorMessage != null) {
             Text(
-                text = errorMessage,
+                text = if (isIncome) {
+                    "Escribe uno o varios ingresos en lenguaje natural:"
+                } else {
+                    "Escribe uno o varios egresos en lenguaje natural:"
+                },
                 style = MaterialTheme.typography.bodyMedium,
-                color = CoralDanger
+                color = ext.textSecondary
             )
+
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                placeholder = { Text("Ej. $exampleText") },
+                minLines = if (isKeyboardOpen) 2 else 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewOnFocus()
+                    .testTag("capture_natural_text_input")
+            )
+
+            TextButton(
+                onClick = { inputText = exampleText },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+            ) {
+                Text("Usar ejemplo: \"$exampleText\"", color = accent)
+            }
+
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CoralDanger
+                )
+            }
         }
 
-        Button(
-            onClick = { onAnalyzeText(inputText.trim()) },
-            enabled = inputText.isNotBlank() && !isLoading,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = accent),
+        HorizontalDivider(color = ext.cardBorder)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
-                .testTag("capture_analyze_text_button")
+                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp)
         ) {
-            if (isLoading) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(loadingLabel ?: "Procesando...", color = Color.White)
-            } else {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isIncome) "Desglosar ingresos" else "Desglosar egresos",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
+            Button(
+                onClick = { onAnalyzeText(inputText.trim()) },
+                enabled = inputText.isNotBlank() && !isLoading,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("capture_analyze_text_button")
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(loadingLabel ?: "Procesando...", color = Color.White)
+                } else {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isIncome) "Desglosar ingresos" else "Desglosar egresos",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
@@ -379,7 +409,8 @@ private fun VoiceCaptureSection(
     isLoading: Boolean,
     loadingLabel: String?,
     errorMessage: String?,
-    onAnalyzeVoiceText: (String) -> Unit
+    onAnalyzeVoiceText: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
     var micError by remember { mutableStateOf<String?>(null) }
@@ -403,7 +434,10 @@ private fun VoiceCaptureSection(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -490,7 +524,8 @@ private fun OcrCaptureSection(
     isLoading: Boolean,
     loadingLabel: String?,
     errorMessage: String?,
-    onAnalyzeImage: (Bitmap) -> Unit
+    onAnalyzeImage: (Bitmap) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -526,7 +561,13 @@ private fun OcrCaptureSection(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(
             text = if (isIncome) {
                 "Sube una captura de Pago Móvil, transferencia recibida o comprobante de cobro:"
@@ -599,9 +640,11 @@ private fun ConfirmExtractedItemsSection(
     secondaryCurrency: String,
     resolveRateForDate: (String) -> Double,
     onCancel: () -> Unit,
-    onConfirmAll: (List<ParsedCaptureItem>) -> Unit
+    onConfirmAll: (List<ParsedCaptureItem>) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
+    val isKeyboardOpen = LocalModalKeyboardOpen.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val todayIso = remember { shiftDateIso(0) }
@@ -659,12 +702,20 @@ private fun ConfirmExtractedItemsSection(
         )
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = "Confirma moneda, tipo y concepto (${editableItems.size}):",
-            style = MaterialTheme.typography.titleMedium,
-            color = EmeraldPrimary
-        )
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 4.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Confirma moneda, tipo y concepto (${editableItems.size}):",
+                style = MaterialTheme.typography.titleMedium,
+                color = EmeraldPrimary
+            )
 
         editableItems.forEachIndexed { index, item ->
             val appliedRate = resolveRateForDate(item.dateIso)
@@ -721,7 +772,9 @@ private fun ConfirmExtractedItemsSection(
                             onNext = { focusManager.moveFocus(FocusDirection.Down) }
                         ),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewOnFocus()
                     )
 
                     Row(
@@ -757,6 +810,7 @@ private fun ConfirmExtractedItemsSection(
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
+                                .bringIntoViewOnFocus()
                                 .testTag("capture_read_amount_input_$index")
                         )
 
@@ -904,7 +958,16 @@ private fun ConfirmExtractedItemsSection(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+
+        HorizontalDivider(color = ext.cardBorder)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             OutlinedButton(
                 onClick = onCancel,
                 shape = RoundedCornerShape(14.dp),
@@ -935,9 +998,11 @@ private fun ManualCaptureSection(
     accent: Color,
     settings: UserSettings,
     resolveRateForDate: (String) -> Double,
-    onSaveManual: (String, Double, String, String, Boolean, TxKind, String) -> Unit
+    onSaveManual: (String, Double, String, String, Boolean, TxKind, String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
+    val isKeyboardOpen = LocalModalKeyboardOpen.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val todayIso = remember { shiftDateIso(0) }
@@ -961,49 +1026,59 @@ private fun ManualCaptureSection(
         tasaDelDia = appliedRate
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            value = title,
-            onValueChange = { title = it },
-            label = {
-                Text(if (isIncome) "Concepto (ej. Pago de cliente, Quincena)" else "Concepto (ej. Almuerzo)")
-            },
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Sentences,
-                imeAction = ImeAction.Next
-            ),
-            keyboardActions = KeyboardActions(
-                onNext = { focusManager.moveFocus(FocusDirection.Down) }
-            ),
-            singleLine = true,
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
-                .testTag("manual_title_input")
-        )
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 4.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OutlinedTextField(
-                value = amountText,
-                onValueChange = { amountText = it },
-                label = { Text("Monto (${if (useSecondary) "Bs." else settings.primaryCurrency})") },
+                value = title,
+                onValueChange = { title = it },
+                label = {
+                    Text(if (isIncome) "Concepto (ej. Pago de cliente, Quincena)" else "Concepto (ej. Almuerzo)")
+                },
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal,
-                    imeAction = ImeAction.Done
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next
                 ),
                 keyboardActions = KeyboardActions(
-                    onDone = {
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    }
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
                 ),
                 singleLine = true,
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("manual_amount_input")
+                    .fillMaxWidth()
+                    .bringIntoViewOnFocus()
+                    .testTag("manual_title_input")
             )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("Monto (${if (useSecondary) "Bs." else settings.primaryCurrency})") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    ),
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .bringIntoViewOnFocus()
+                        .testTag("manual_amount_input")
+                )
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -1107,35 +1182,44 @@ private fun ManualCaptureSection(
             }
         }
 
-        val canSubmit = title.isNotBlank() && parsedAmount > 0.0
+            Spacer(modifier = Modifier.height(4.dp))
+        }
 
-        Button(
-            onClick = {
-                onSaveManual(
-                    title.trim(),
-                    parsedAmount,
-                    currency,
-                    category,
-                    if (isIncome) false else isAnt,
-                    selectedKind,
-                    selectedDateIso
-                )
-            },
-            enabled = canSubmit,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = accent),
+        val canSubmit = title.isNotBlank() && parsedAmount > 0.0
+        HorizontalDivider(color = ext.cardBorder)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
-                .testTag("manual_save_button")
+                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp)
         ) {
-            Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White)
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = if (isIncome) "Guardar ingreso" else "Guardar egreso",
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
+            Button(
+                onClick = {
+                    onSaveManual(
+                        title.trim(),
+                        parsedAmount,
+                        currency,
+                        category,
+                        if (isIncome) false else isAnt,
+                        selectedKind,
+                        selectedDateIso
+                    )
+                },
+                enabled = canSubmit,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("manual_save_button")
+            ) {
+                Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isIncome) "Guardar ingreso" else "Guardar egreso",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

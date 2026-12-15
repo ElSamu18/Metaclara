@@ -45,15 +45,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.model.RateOrigin
 import com.example.data.model.UserSettings
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
@@ -128,12 +124,6 @@ fun MetaClaraHeader(
         label = "rate_spin_angle"
     )
 
-    val originColor = when (rateSyncState.origin) {
-        RateOrigin.AUTO_BCV, RateOrigin.AUTO_USDT -> EmeraldPrimary
-        RateOrigin.OFFLINE -> AmberAlert
-        RateOrigin.MANUAL -> ext.textSecondary
-    }
-
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -178,28 +168,18 @@ fun MetaClaraHeader(
                         .testTag("exchange_rate_badge")
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val rateFormatted = ExactCurrencyMath.formatRateVe(settings.exchangeRate)
                         Text(
-                            text = buildAnnotatedString {
-                                append("1 ${settings.primaryCurrency} = $rateFormatted Bs. ")
-                                withStyle(
-                                    SpanStyle(
-                                        color = originColor,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                ) {
-                                    append("(${rateSyncState.origin.badgeLabel})")
-                                }
-                            },
+                            text = "1 ${settings.primaryCurrency} = $rateFormatted Bs.",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            softWrap = false,
+                            overflow = TextOverflow.Clip
                         )
                     }
                 }
