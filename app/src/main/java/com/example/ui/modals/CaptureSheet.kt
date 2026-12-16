@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.model.ParsedCaptureItem
@@ -358,9 +359,18 @@ private fun TextCaptureSection(
 
             TextButton(
                 onClick = { inputText = exampleText },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
             ) {
-                Text("Usar ejemplo: \"$exampleText\"", color = accent)
+                Text(
+                    text = "Usar ejemplo: \"$exampleText\"",
+                    color = accent,
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             if (errorMessage != null) {

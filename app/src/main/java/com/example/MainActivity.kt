@@ -587,6 +587,7 @@ fun MetaClaraAppShell(
 
                         if (showSupportSheet) {
                             SupportTalentSheet(
+                                onPlayTap = { viewModel.playTapSound() },
                                 onDismiss = { showSupportSheet = false }
                             )
                         }

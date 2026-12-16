@@ -67,6 +67,7 @@ const val METACLARA_BINANCE_PAY_ID = "1273639870"
 
 @Composable
 fun SupportTalentSheet(
+    onPlayTap: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val ext = LocalExtendedColors.current
@@ -131,7 +132,7 @@ fun SupportTalentSheet(
                     .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = bottomSafePadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SupportVenezuelanTalentCardContent()
+                SupportVenezuelanTalentCardContent(onPlayTap = onPlayTap)
             }
         }
     }
@@ -139,6 +140,7 @@ fun SupportTalentSheet(
 
 @Composable
 fun SupportVenezuelanTalentCardContent(
+    onPlayTap: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -211,6 +213,7 @@ fun SupportVenezuelanTalentCardContent(
 
                         Button(
                             onClick = {
+                                onPlayTap()
                                 copyBinanceIdToClipboard(context, METACLARA_BINANCE_PAY_ID)
                                 copied = true
                                 showToast("ID de Binance copiado", ToastKind.SUCCESS)

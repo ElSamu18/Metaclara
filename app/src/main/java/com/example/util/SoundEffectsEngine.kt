@@ -71,17 +71,17 @@ class AndroidSoundEffectsEngine(
                     startFreqHz = 523.25,
                     startOffsetMs = 0,
                     durationMs = 90,
-                    gain = 0.22,
+                    gain = 0.25,
                     shape = WaveShape.SINE,
-                    decayRate = 9.5
+                    decayRate = 9.0
                 ),
                 ToneSegment(
                     startFreqHz = 659.25,
                     startOffsetMs = 68,
                     durationMs = 112,
-                    gain = 0.24,
+                    gain = 0.26,
                     shape = WaveShape.TRIANGLE,
-                    decayRate = 8.5
+                    decayRate = 8.0
                 )
             )
         )
@@ -95,17 +95,17 @@ class AndroidSoundEffectsEngine(
                     startFreqHz = 392.00,
                     startOffsetMs = 0,
                     durationMs = 65,
-                    gain = 0.20,
+                    gain = 0.25,
                     shape = WaveShape.SINE,
-                    decayRate = 11.5
+                    decayRate = 11.0
                 ),
                 ToneSegment(
                     startFreqHz = 293.66,
                     startOffsetMs = 50,
                     durationMs = 90,
-                    gain = 0.22,
-                    shape = WaveShape.SINE,
-                    decayRate = 10.5
+                    gain = 0.25,
+                    shape = WaveShape.TRIANGLE,
+                    decayRate = 10.0
                 )
             )
         )
@@ -119,17 +119,17 @@ class AndroidSoundEffectsEngine(
                     startFreqHz = 880.00,
                     startOffsetMs = 0,
                     durationMs = 70,
-                    gain = 0.20,
+                    gain = 0.24,
                     shape = WaveShape.SINE,
-                    decayRate = 12.0
+                    decayRate = 11.5
                 ),
                 ToneSegment(
                     startFreqHz = 1174.66,
                     startOffsetMs = 55,
                     durationMs = 95,
-                    gain = 0.22,
+                    gain = 0.25,
                     shape = WaveShape.TRIANGLE,
-                    decayRate = 10.0
+                    decayRate = 9.5
                 )
             )
         )
@@ -143,7 +143,7 @@ class AndroidSoundEffectsEngine(
                     startFreqHz = 523.25,
                     startOffsetMs = 0,
                     durationMs = 120,
-                    gain = 0.20,
+                    gain = 0.24,
                     shape = WaveShape.SINE,
                     decayRate = 8.0
                 ),
@@ -151,7 +151,7 @@ class AndroidSoundEffectsEngine(
                     startFreqHz = 659.25,
                     startOffsetMs = 85,
                     durationMs = 130,
-                    gain = 0.22,
+                    gain = 0.25,
                     shape = WaveShape.TRIANGLE,
                     decayRate = 7.5
                 ),
@@ -159,7 +159,7 @@ class AndroidSoundEffectsEngine(
                     startFreqHz = 783.99,
                     startOffsetMs = 175,
                     durationMs = 165,
-                    gain = 0.26,
+                    gain = 0.28,
                     shape = WaveShape.SINE,
                     decayRate = 6.5
                 )
@@ -176,9 +176,9 @@ class AndroidSoundEffectsEngine(
                     endFreqHz = 480.0,
                     startOffsetMs = 0,
                     durationMs = 45,
-                    gain = 0.18,
-                    shape = WaveShape.SINE,
-                    decayRate = 22.0
+                    gain = 0.22,
+                    shape = WaveShape.TRIANGLE,
+                    decayRate = 20.0
                 )
             )
         )
@@ -199,49 +199,81 @@ class AndroidSoundEffectsEngine(
     }
 
     private fun playBufferOnAudioTrack(samples: ShortArray) {
-        val tailPaddingSamples = SAMPLE_RATE_HZ / 40 // 25 ms silence tail prevents hardware clip
-        val padded = ShortArray(samples.size + tailPaddingSamples)
-        samples.copyInto(padded)
-
-        val byteCount = padded.size * 2
-        val minBuf = AudioTrack.getMinBufferSize(
+        val rawMinBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE_HZ,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(byteCount)
+        ).coerceAtLeast(SAMPLE_RATE_HZ / 10)
+        val tailPaddingSamples = SAMPLE_RATE_HZ / 40 // 25 ms silence tail
+        val minSamples = (rawMinBuf / 2).coerceAtLeast(samples.size + tailPaddingSamples)
+        val staticPadded = ShortArray(maxOf(samples.size + tailPaddingSamples, minSamples))
+        samples.copyInto(staticPadded)
+        val staticByteCount = staticPadded.size * 2
 
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(SAMPLE_RATE_HZ)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBuf.coerceAtLeast(byteCount))
-            .setTransferMode(AudioTrack.MODE_STATIC)
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(SAMPLE_RATE_HZ)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .build()
 
+        val staticTrack = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(staticByteCount)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+        }.getOrNull()
+
+        if (staticTrack != null && staticTrack.state == AudioTrack.STATE_INITIALIZED) {
+            try {
+                runCatching { staticTrack.setVolume(AudioTrack.getMaxVolume()) }
+                val written = staticTrack.write(staticPadded, 0, staticPadded.size)
+                if (written > 0) {
+                    staticTrack.play()
+                    val audibleDurationMs = ((samples.size + tailPaddingSamples) * 1000L) / SAMPLE_RATE_HZ
+                    Thread.sleep(audibleDurationMs + 110L)
+                    return
+                }
+            } finally {
+                runCatching {
+                    if (staticTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        staticTrack.stop()
+                    }
+                }
+                runCatching { staticTrack.release() }
+            }
+        } else {
+            runCatching { staticTrack?.release() }
+        }
+
+        // Fallback to MODE_STREAM if MODE_STATIC fails to initialize on a device HAL
+        val streamPadded = ShortArray(samples.size + tailPaddingSamples)
+        samples.copyInto(streamPadded)
+        val streamTrack = AudioTrack.Builder()
+            .setAudioAttributes(attrs)
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(rawMinBuf)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
         try {
-            if (track.state != AudioTrack.STATE_INITIALIZED) return
-            val written = track.write(padded, 0, padded.size)
-            if (written <= 0) return
-            track.play()
-            val durationMs = (padded.size * 1000L) / SAMPLE_RATE_HZ
-            Thread.sleep(durationMs + 95L)
+            if (streamTrack.state != AudioTrack.STATE_INITIALIZED) return
+            runCatching { streamTrack.setVolume(AudioTrack.getMaxVolume()) }
+            streamTrack.play()
+            streamTrack.write(streamPadded, 0, streamPadded.size)
+            val durationMs = (streamPadded.size * 1000L) / SAMPLE_RATE_HZ
+            Thread.sleep(durationMs + 110L)
         } finally {
             runCatching {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    track.stop()
+                if (streamTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    streamTrack.stop()
                 }
             }
-            runCatching { track.release() }
+            runCatching { streamTrack.release() }
         }
     }
 

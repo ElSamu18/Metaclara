@@ -129,11 +129,7 @@ fun PersistentBottomSheetDialog(
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val navBottomPx = WindowInsets.navigationBars.getBottom(density)
     val isKeyboardOpen = imeBottomPx > 0
-    val bottomSafePadding = when {
-        isKeyboardOpen -> 16.dp
-        navBottomPx > 0 -> 32.dp
-        else -> 52.dp
-    }
+    val bottomSafePadding = if (isKeyboardOpen) 16.dp else 48.dp
 
     Dialog(
         onDismissRequest = { /* Intentionally ignored so keyboard/back/outside tap never auto-closes */ },
@@ -180,7 +176,7 @@ fun PersistentBottomSheetDialog(
             val availableHeight = if (isKeyboardOpen) {
                 (maxHeight - 8.dp).coerceAtLeast(180.dp)
             } else {
-                minOf(maxHeight * 0.84f, (maxHeight - 24.dp).coerceAtLeast(180.dp))
+                minOf(maxHeight * 0.82f, (maxHeight - 24.dp).coerceAtLeast(180.dp))
             }
             val sheetShape = if (isKeyboardOpen) {
                 RoundedCornerShape(24.dp)
