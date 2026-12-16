@@ -18,6 +18,69 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Calcular nueva versión
+        id: version_step
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RESPONSE=$(curl -sS -H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/releases/latest" || echo "{}")
+          NEW_VERSION=$(python3 -c '
+          import json, re, sys
+          raw = sys.stdin.read()
+          try:
+              data = json.loads(raw)
+              tag = data.get("tag_name") or "v1.0.0"
+          except Exception:
+              tag = "v1.0.0"
+          m = re.search(r"(\d+)\.(\d+)\.(\d+)", tag)
+          if m:
+              major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+              print(f"{major}.{minor}.{patch + 1}")
+          else:
+              print("1.0.1")
+          ' <<< "$RESPONSE")
+          NEW_TAG="v${NEW_VERSION}"
+          echo "Versión calculada: ${NEW_VERSION} (${NEW_TAG})"
+
+          python3 - "$NEW_VERSION" << 'PYEOF'
+          import json, pathlib, re, sys
+
+          new_ver = sys.argv[1]
+          major, minor, patch = [int(x) for x in new_ver.split(".")]
+          new_code = major * 10000 + minor * 100 + patch
+
+          checker = pathlib.Path("app/src/main/java/com/example/data/remote/AppUpdateChecker.kt")
+          if checker.exists():
+              txt = checker.read_text(encoding="utf-8")
+              updated, count = re.subn(
+                  r'(const\s+val\s+APP_VERSION\s*=\s*)"[^"]+"',
+                  rf'\g<1>"{new_ver}"',
+                  txt,
+              )
+              if count == 0:
+                  raise SystemExit("No se encontró APP_VERSION en AppUpdateChecker.kt")
+              checker.write_text(updated, encoding="utf-8")
+
+          gradle_file = pathlib.Path("app/build.gradle.kts")
+          if gradle_file.exists():
+              gtxt = gradle_file.read_text(encoding="utf-8")
+              gtxt = re.sub(r'(versionCode\s*=\s*)\d+', rf'\g<1>{new_code}', gtxt)
+              gtxt = re.sub(r'(versionName\s*=\s*)"[^"]+"', rf'\g<1>"{new_ver}"', gtxt)
+              gradle_file.write_text(gtxt, encoding="utf-8")
+
+          ver_path = pathlib.Path("public/version.json")
+          ver_path.parent.mkdir(parents=True, exist_ok=True)
+          payload = {
+              "version": new_ver,
+              "url": "https://github.com/ElSamu18/Metaclara/releases/latest/download/MetaClara.apk",
+              "notas": f"Actualización v{new_ver} con mejoras y optimizaciones en MetaClara.",
+          }
+          ver_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PYEOF
+
+          echo "version=${NEW_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -111,21 +174,6 @@ jobs:
           fi
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --min-sdk-version 21 MetaClara.apk
 
-      - name: Read app version from public/version.json
-        id: app_version
-        run: |
-          if [ -f public/version.json ]; then
-            RAW_VERSION=$(node -p "require('./public/version.json').version" 2>/dev/null || echo "")
-          else
-            RAW_VERSION=""
-          fi
-          if [ -z "$RAW_VERSION" ] || [ "$RAW_VERSION" = "undefined" ]; then
-            RAW_VERSION="1.0.${{ github.run_number }}"
-          fi
-          CLEAN_VERSION="${RAW_VERSION#v}"
-          echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
-
       - name: Upload MetaClara APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -137,6 +185,15 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.app_version.outputs.tag }}
-          name: "MetaClara v${{ steps.app_version.outputs.version }}"
+          tag_name: ${{ steps.version_step.outputs.tag }}
+          name: MetaClara ${{ steps.version_step.outputs.tag }}
           files: MetaClara.apk
+
+      - name: Sincronizar version.json
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/version.json
+          git diff --staged --quiet || git commit -m "chore: actualizar version.json a ${{ steps.version_step.outputs.tag }} [skip ci]"
+          git push origin HEAD:main

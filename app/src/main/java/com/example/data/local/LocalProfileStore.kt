@@ -40,6 +40,7 @@ class LocalProfileStore internal constructor(
         val LAST_KNOWN_USDT_RATE = doublePreferencesKey("lastKnownUsdtRate")
         val LAST_RATE_UPDATED_AT = longPreferencesKey("lastRateUpdatedAt")
         val LAST_RATE_SOURCE = stringPreferencesKey("lastRateSource")
+        val SOUNDS_ENABLED = booleanPreferencesKey("metaclara_sounds_enabled")
     }
 
     val profileFlow: Flow<LocalProfile> = dataStore.data.map { prefs ->
@@ -61,7 +62,8 @@ class LocalProfileStore internal constructor(
             lastKnownUsdRate = prefs[Keys.LAST_KNOWN_USD_RATE] ?: 0.0,
             lastKnownUsdtRate = prefs[Keys.LAST_KNOWN_USDT_RATE] ?: 0.0,
             lastRateUpdatedAt = prefs[Keys.LAST_RATE_UPDATED_AT] ?: 0L,
-            lastRateSource = prefs[Keys.LAST_RATE_SOURCE] ?: RateOrigin.MANUAL.name
+            lastRateSource = prefs[Keys.LAST_RATE_SOURCE] ?: RateOrigin.MANUAL.name,
+            soundsEnabled = prefs[Keys.SOUNDS_ENABLED] ?: true
         )
     }
 
@@ -86,7 +88,9 @@ class LocalProfileStore internal constructor(
         val cleanGoalTarget = ExactCurrencyMath.roundMoney(goalTarget.coerceAtLeast(1.0))
         val now = System.currentTimeMillis()
 
+        var preservedSoundsEnabled = true
         dataStore.edit { prefs ->
+            preservedSoundsEnabled = prefs[Keys.SOUNDS_ENABLED] ?: true
             prefs[Keys.ONBOARDING_COMPLETADO] = true
             prefs[Keys.PROFILE_ID] = cleanProfileId
             prefs[Keys.DISPLAY_NAME] = cleanName
@@ -120,7 +124,8 @@ class LocalProfileStore internal constructor(
             lastKnownUsdRate = if (cleanCurr == "USD") cleanRate else 0.0,
             lastKnownUsdtRate = if (cleanCurr == "USDT") cleanRate else 0.0,
             lastRateUpdatedAt = now,
-            lastRateSource = rateOrigin.name
+            lastRateSource = rateOrigin.name,
+            soundsEnabled = preservedSoundsEnabled
         )
     }
 
@@ -149,6 +154,12 @@ class LocalProfileStore internal constructor(
             } else if (cleanCurr == "USDT") {
                 prefs[Keys.LAST_KNOWN_USDT_RATE] = cleanActive
             }
+        }
+    }
+
+    suspend fun setSoundsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.SOUNDS_ENABLED] = enabled
         }
     }
 }

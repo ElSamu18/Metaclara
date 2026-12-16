@@ -11,7 +11,7 @@ import java.net.URL
 /**
  * Versión interna actual de MetaClara para detección ligera de actualizaciones por APK.
  */
-const val APP_VERSION = "1.0.0"
+const val APP_VERSION = "1.0.1"
 
 /**
  * URL pública del archivo version.json alojado en GitHub.

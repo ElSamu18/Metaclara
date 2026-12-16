@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +44,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -102,6 +106,8 @@ enum class ResumenPeriodFilter(val label: String) {
 fun ResumenScreen(
     state: MetaClaraDashboardState,
     auditState: AuditAiState,
+    soundsEnabled: Boolean = true,
+    onToggleSounds: (Boolean) -> Unit = {},
     onRunAudit: () -> Unit,
     onAcceptMicroChallenge: (WeeklyAuditReport) -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
@@ -507,9 +513,82 @@ fun ResumenScreen(
                 }
             }
 
-            // 3. Discrete voluntary Venezuelan talent support entry card
+            // 3. Minimalist audio feedback preference card
             item {
                 Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, ext.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onToggleSounds(!soundsEnabled) }
+                        .testTag("resumen_sounds_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (soundsEnabled) ext.emeraldSoft
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (soundsEnabled) {
+                                    Icons.Rounded.VolumeUp
+                                } else {
+                                    Icons.Rounded.VolumeOff
+                                },
+                                contentDescription = null,
+                                tint = if (soundsEnabled) EmeraldPrimary else ext.textSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Efectos de sonido",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (soundsEnabled) {
+                                    "Tonos sutiles al registrar o cumplir metas"
+                                } else {
+                                    "Silenciados (ideal para lugares públicos)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = soundsEnabled,
+                            onCheckedChange = onToggleSounds,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldPrimary
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("resumen_sounds_switch")
+                        )
+                    }
+                }
+            }
+
+            // 4. Discrete voluntary Venezuelan talent support entry card
+            item {
+                Spacer(modifier = Modifier.height(2.dp))
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -576,7 +655,7 @@ fun ResumenScreen(
                 }
             }
 
-            // 4. Discrete app version footer
+            // 5. Discrete app version footer
             item {
                 Text(
                     text = "MetaClara v$APP_VERSION",

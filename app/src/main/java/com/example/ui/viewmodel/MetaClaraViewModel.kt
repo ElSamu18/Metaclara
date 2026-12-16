@@ -25,6 +25,8 @@ import com.example.data.remote.ExchangeRateService
 import com.example.data.remote.FetchRatesResult
 import com.example.data.repository.FinanceDataSource
 import com.example.util.ExactCurrencyMath
+import com.example.util.MetaClaraSoundPlayer
+import com.example.util.NoOpSoundPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -117,7 +119,8 @@ class MetaClaraViewModel(
     private val financeEngine: LocalFinanceEngine,
     private val currentUserId: String,
     private val profileStore: LocalProfileStore? = null,
-    private val exchangeRateService: ExchangeRateService = ExchangeRateService()
+    private val exchangeRateService: ExchangeRateService = ExchangeRateService(),
+    private val soundPlayer: MetaClaraSoundPlayer = NoOpSoundPlayer
 ) : ViewModel() {
 
     val ownerDisplayName: String get() = repository.ownerDisplayName
@@ -136,6 +139,9 @@ class MetaClaraViewModel(
 
     private val _ratePillNotice = MutableStateFlow<RatePillNotice?>(null)
     val ratePillNotice: StateFlow<RatePillNotice?> = _ratePillNotice.asStateFlow()
+
+    private val _soundsEnabled = MutableStateFlow(true)
+    val soundsEnabled: StateFlow<Boolean> = _soundsEnabled.asStateFlow()
 
     private val baseStreams = combine(
         repository.observeSettings(currentUserId),
@@ -178,6 +184,8 @@ class MetaClaraViewModel(
             }
             val cachedProfile = runCatching { profileStore?.profileFlow?.first() }.getOrNull()
             if (cachedProfile != null) {
+                _soundsEnabled.value = cachedProfile.soundsEnabled
+                soundPlayer.setEnabled(cachedProfile.soundsEnabled)
                 _rateSyncState.value = RateSyncUiState(
                     isRefreshing = false,
                     origin = cachedProfile.rateOriginEnum,
@@ -229,11 +237,23 @@ class MetaClaraViewModel(
         }
     }
 
+    fun setSoundsEnabled(enabled: Boolean) {
+        _soundsEnabled.value = enabled
+        soundPlayer.setEnabled(enabled)
+        viewModelScope.launch {
+            runCatching { profileStore?.setSoundsEnabled(enabled) }
+        }
+        if (enabled) {
+            soundPlayer.playTap()
+        }
+    }
+
     fun clearRatePillNotice() {
         _ratePillNotice.value = null
     }
 
     fun refreshExchangeRatesManual() {
+        soundPlayer.playTap()
         val currency = currentSnapshot().settings.primaryCurrency.ifBlank { "USD" }
         fetchExchangeRates(
             targetCurrency = currency,
@@ -485,6 +505,9 @@ class MetaClaraViewModel(
                     preferredKind = preferredKind
                 )
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.TEXT_AI)
+                if (items.isNotEmpty()) {
+                    soundPlayer.playScanSuccess()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -510,6 +533,9 @@ class MetaClaraViewModel(
                     preferredKind = preferredKind
                 )
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.VOICE_AI)
+                if (items.isNotEmpty()) {
+                    soundPlayer.playScanSuccess()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -534,6 +560,9 @@ class MetaClaraViewModel(
                     preferredKind = preferredKind
                 )
                 _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.OCR_AI)
+                if (items.isNotEmpty()) {
+                    soundPlayer.playScanSuccess()
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "OCR timed out", e)
                 _captureAiState.value = CaptureAiState.Error("El escaneo tardó demasiado. Intenta con otra foto.")
@@ -607,6 +636,13 @@ class MetaClaraViewModel(
             if (anyFailure != null) {
                 _events.tryEmit(anyFailure!!)
             } else {
+                if (editedItems.isNotEmpty()) {
+                    if (editedItems.all { it.kind == TxKind.INCOME }) {
+                        soundPlayer.playIncome()
+                    } else {
+                        soundPlayer.playExpense()
+                    }
+                }
                 _events.tryEmit("Movimiento(s) guardados")
                 _captureAiState.value = CaptureAiState.Idle
                 onComplete()
@@ -656,6 +692,11 @@ class MetaClaraViewModel(
             )
             repository.addTransactionDirect(currentUserId, tx)
                 .onSuccess {
+                    if (kind == TxKind.INCOME) {
+                        soundPlayer.playIncome()
+                    } else {
+                        soundPlayer.playExpense()
+                    }
                     _events.tryEmit("Registro guardado (tasa ${String.format(Locale.US, "%.2f", safeRate)} Bs.)")
                     onComplete()
                 }
@@ -790,6 +831,13 @@ class MetaClaraViewModel(
                 dateIso = today,
                 hourOfDay = currentHour()
             ).onSuccess {
+                val reachesComplete = goal.targetPrimary > 0.0 &&
+                    (goal.savedPrimary + calc.montoUsd) >= (goal.targetPrimary - 0.01)
+                if (reachesComplete) {
+                    soundPlayer.playGoalComplete()
+                } else {
+                    soundPlayer.playIncome()
+                }
                 val msg = if (fromAvailable) {
                     "Traspaso de ${ExactCurrencyMath.formatUsd(calc.montoUsd)} a \"${goal.title}\""
                 } else {
@@ -840,6 +888,7 @@ class MetaClaraViewModel(
                 dateIso = today,
                 hourOfDay = currentHour()
             ).onSuccess {
+                soundPlayer.playExpense()
                 val msg = if (transferToAvailable) {
                     "Retiro pasado a tu saldo disponible"
                 } else {

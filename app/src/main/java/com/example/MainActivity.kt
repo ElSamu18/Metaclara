@@ -100,6 +100,7 @@ import com.example.ui.theme.RatePillText
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.ui.viewmodel.MetaClaraViewModel
 import com.example.ui.viewmodel.StreamUiState
+import com.example.util.AndroidSoundEffectsEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -249,6 +250,9 @@ fun MetaClaraAppShell(
     profileStore: LocalProfileStore
 ) {
     val scope = rememberCoroutineScope()
+    val soundPlayer = remember(sessionKey) {
+        AndroidSoundEffectsEngine(initialEnabled = localProfile.soundsEnabled)
+    }
 
     val viewModel: MetaClaraViewModel = viewModel(
         key = sessionKey,
@@ -263,7 +267,8 @@ fun MetaClaraAppShell(
                     repository = repo,
                     financeEngine = LocalFinanceEngine(),
                     currentUserId = sessionKey,
-                    profileStore = profileStore
+                    profileStore = profileStore,
+                    soundPlayer = soundPlayer
                 )
             }
         }
@@ -274,6 +279,7 @@ fun MetaClaraAppShell(
     val auditAiState by viewModel.auditAiState.collectAsStateWithLifecycle()
     val rateSyncState by viewModel.rateSyncState.collectAsStateWithLifecycle()
     val ratePillNotice by viewModel.ratePillNotice.collectAsStateWithLifecycle()
+    val soundsEnabled by viewModel.soundsEnabled.collectAsStateWithLifecycle()
 
     LaunchedEffect(ratePillNotice?.id) {
         if (ratePillNotice != null) {
@@ -498,6 +504,8 @@ fun MetaClaraAppShell(
                                     MainTab.RESUMEN -> ResumenScreen(
                                         state = data,
                                         auditState = auditAiState,
+                                        soundsEnabled = soundsEnabled,
+                                        onToggleSounds = { enabled -> viewModel.setSoundsEnabled(enabled) },
                                         onRunAudit = { viewModel.runWeeklyAudit() },
                                         onAcceptMicroChallenge = { report ->
                                             viewModel.acceptWeeklyMicroChallenge(report)

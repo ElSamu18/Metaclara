@@ -66,7 +66,8 @@ data class LocalProfile(
     val lastKnownUsdRate: Double = 0.0,
     val lastKnownUsdtRate: Double = 0.0,
     val lastRateUpdatedAt: Long = 0L,
-    val lastRateSource: String = RateOrigin.MANUAL.name
+    val lastRateSource: String = RateOrigin.MANUAL.name,
+    val soundsEnabled: Boolean = true
 ) {
     val rateOriginEnum: RateOrigin
         get() = safeEnumValue(lastRateSource, RateOrigin.MANUAL)
