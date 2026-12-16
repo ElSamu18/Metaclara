@@ -71,6 +71,7 @@ import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.data.model.WeeklyAuditReport
 import com.example.data.remote.APP_VERSION
+import com.example.ui.components.ToastKind
 import com.example.ui.components.formatCurrency
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
@@ -108,13 +109,14 @@ fun ResumenScreen(
     auditState: AuditAiState,
     soundsEnabled: Boolean = true,
     onToggleSounds: (Boolean) -> Unit = {},
+    onPlayTap: () -> Unit = {},
     onRunAudit: () -> Unit,
     onAcceptMicroChallenge: (WeeklyAuditReport) -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
     onDeleteTransaction: (TransactionItem) -> Unit,
     onOpenHelp: () -> Unit,
     onOpenSupport: () -> Unit,
-    onShowMessage: (String) -> Unit,
+    onShowMessage: (String, ToastKind) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -333,16 +335,18 @@ fun ResumenScreen(
                         OutlinedButton(
                             onClick = {
                                 if (filteredTransactions.isEmpty()) {
-                                    onShowMessage("No hay movimientos para exportar con este filtro.")
+                                    onShowMessage("Sin movimientos para exportar", ToastKind.WARNING)
                                 } else {
+                                    onPlayTap()
                                     CsvExportHelper.exportTransactionsCsv(
                                         context = context,
                                         transactions = filteredTransactions,
                                         primaryCurrency = settings.primaryCurrency
                                     ).onSuccess { shareIntent ->
+                                        onShowMessage("CSV listo para compartir", ToastKind.SUCCESS)
                                         context.startActivity(shareIntent)
                                     }.onFailure {
-                                        onShowMessage("No se pudo generar el CSV.")
+                                        onShowMessage("No se pudo generar el CSV", ToastKind.ERROR)
                                     }
                                 }
                             },

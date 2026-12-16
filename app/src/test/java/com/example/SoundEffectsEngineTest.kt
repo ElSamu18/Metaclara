@@ -2,6 +2,9 @@ package com.example
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.example.data.local.LocalProfileStore
+import com.example.ui.components.MetaClaraToast
+import com.example.ui.components.ToastKind
+import com.example.ui.components.showToast
 import com.example.util.AndroidSoundEffectsEngine
 import com.example.util.ToneSegment
 import com.example.util.WaveShape
@@ -13,6 +16,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -26,33 +31,33 @@ class SoundEffectsEngineTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun synthesizePcm16ProducesBoundedAntiClickWaveforms() {
+    fun synthesizePcm16ProducesLoudBoundedAntiClickWaveforms() {
         val sampleRate = AndroidSoundEffectsEngine.SAMPLE_RATE_HZ
         val presets = listOf(
-            // playIncome (~187 ms)
+            // playIncome (180 ms)
             listOf(
-                ToneSegment(523.25, startOffsetMs = 0, durationMs = 95, gain = 0.11, shape = WaveShape.SINE, decayRate = 11.0),
-                ToneSegment(659.25, startOffsetMs = 72, durationMs = 115, gain = 0.12, shape = WaveShape.TRIANGLE, decayRate = 10.0)
+                ToneSegment(523.25, startOffsetMs = 0, durationMs = 90, gain = 0.22, shape = WaveShape.SINE, decayRate = 9.5),
+                ToneSegment(659.25, startOffsetMs = 68, durationMs = 112, gain = 0.24, shape = WaveShape.TRIANGLE, decayRate = 8.5)
             ),
-            // playExpense (~126 ms)
+            // playExpense (140 ms)
             listOf(
-                ToneSegment(392.00, startOffsetMs = 0, durationMs = 60, gain = 0.09, shape = WaveShape.SINE, decayRate = 14.0),
-                ToneSegment(293.66, startOffsetMs = 46, durationMs = 80, gain = 0.10, shape = WaveShape.SINE, decayRate = 13.0)
+                ToneSegment(392.00, startOffsetMs = 0, durationMs = 65, gain = 0.20, shape = WaveShape.SINE, decayRate = 11.5),
+                ToneSegment(293.66, startOffsetMs = 50, durationMs = 90, gain = 0.22, shape = WaveShape.SINE, decayRate = 10.5)
             ),
-            // playScanSuccess (~144 ms)
+            // playScanSuccess (150 ms)
             listOf(
-                ToneSegment(880.00, startOffsetMs = 0, durationMs = 68, gain = 0.10, shape = WaveShape.SINE, decayRate = 15.0),
-                ToneSegment(1174.66, startOffsetMs = 52, durationMs = 92, gain = 0.11, shape = WaveShape.TRIANGLE, decayRate = 12.0)
+                ToneSegment(880.00, startOffsetMs = 0, durationMs = 70, gain = 0.20, shape = WaveShape.SINE, decayRate = 12.0),
+                ToneSegment(1174.66, startOffsetMs = 55, durationMs = 95, gain = 0.22, shape = WaveShape.TRIANGLE, decayRate = 10.0)
             ),
-            // playGoalComplete (~360 ms)
+            // playGoalComplete (340 ms)
             listOf(
-                ToneSegment(523.25, startOffsetMs = 0, durationMs = 130, gain = 0.10, shape = WaveShape.SINE, decayRate = 8.5),
-                ToneSegment(659.25, startOffsetMs = 90, durationMs = 145, gain = 0.11, shape = WaveShape.TRIANGLE, decayRate = 8.0),
-                ToneSegment(783.99, startOffsetMs = 185, durationMs = 175, gain = 0.13, shape = WaveShape.SINE, decayRate = 7.0)
+                ToneSegment(523.25, startOffsetMs = 0, durationMs = 120, gain = 0.20, shape = WaveShape.SINE, decayRate = 8.0),
+                ToneSegment(659.25, startOffsetMs = 85, durationMs = 130, gain = 0.22, shape = WaveShape.TRIANGLE, decayRate = 7.5),
+                ToneSegment(783.99, startOffsetMs = 175, durationMs = 165, gain = 0.26, shape = WaveShape.SINE, decayRate = 6.5)
             ),
-            // playTap (35 ms)
+            // playTap (45 ms)
             listOf(
-                ToneSegment(960.0, endFreqHz = 620.0, startOffsetMs = 0, durationMs = 35, gain = 0.08, shape = WaveShape.SINE, decayRate = 32.0)
+                ToneSegment(600.0, endFreqHz = 480.0, startOffsetMs = 0, durationMs = 45, gain = 0.18, shape = WaveShape.SINE, decayRate = 22.0)
             )
         )
 
@@ -62,11 +67,11 @@ class SoundEffectsEngineTest {
             assertEquals((expectedMs * sampleRate) / 1000, pcm.size)
 
             val peak = pcm.maxOf { abs(it.toInt()) }
-            assertTrue("Expected audible non-zero samples", peak in 500..12_000)
+            assertTrue("Expected audible non-clipping speaker amplitude, got $peak", peak in 2_000..28_000)
             // First sample starts at zero amplitude (attack envelope prevents click)
             assertEquals(0, pcm.first().toInt())
             // Last sample tapers near zero (release envelope prevents click)
-            assertTrue("Expected smooth tail taper", abs(pcm.last().toInt()) < 250)
+            assertTrue("Expected smooth tail taper", abs(pcm.last().toInt()) < 400)
         }
     }
 
@@ -104,5 +109,28 @@ class SoundEffectsEngineTest {
         } finally {
             testScope.cancel()
         }
+    }
+
+    @Test
+    fun unifiedFloatingToastReplacesPreviousAndClears() {
+        MetaClaraToast.clear()
+        assertNull(MetaClaraToast.current.value)
+
+        showToast("Guardado con éxito", ToastKind.SUCCESS)
+        val first = MetaClaraToast.current.value
+        assertEquals("Guardado con éxito", first?.message)
+        assertEquals(ToastKind.SUCCESS, first?.kind)
+
+        showToast("Saldo insuficiente", ToastKind.WARNING)
+        val second = MetaClaraToast.current.value
+        assertEquals("Saldo insuficiente", second?.message)
+        assertEquals(ToastKind.WARNING, second?.kind)
+        assertNotEquals(first?.id, second?.id)
+
+        showToast("Error al guardar", ToastKind.ERROR)
+        assertEquals(ToastKind.ERROR, MetaClaraToast.current.value?.kind)
+
+        MetaClaraToast.clear()
+        assertNull(MetaClaraToast.current.value)
     }
 }

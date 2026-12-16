@@ -35,8 +35,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,9 +77,12 @@ import com.example.data.remote.AppUpdateInfo
 import com.example.data.repository.RoomFinanceRepository
 import com.example.ui.components.BrandLogo
 import com.example.ui.components.BrandLogoVariant
+import com.example.ui.components.FloatingToastPill
 import com.example.ui.components.MainTab
 import com.example.ui.components.MetaClaraBottomBar
 import com.example.ui.components.MetaClaraHeader
+import com.example.ui.components.MetaClaraToast
+import com.example.ui.components.showToast
 import com.example.ui.modals.CaptureSheet
 import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
@@ -92,11 +93,8 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ResumenScreen
 import com.example.ui.screens.SetupTutorialScreen
 import com.example.ui.screens.WelcomeScreen
-import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.MetaClaraTheme
-import com.example.ui.theme.RatePillDarkBg
-import com.example.ui.theme.RatePillText
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.ui.viewmodel.MetaClaraViewModel
 import com.example.ui.viewmodel.StreamUiState
@@ -278,20 +276,13 @@ fun MetaClaraAppShell(
     val captureAiState by viewModel.captureAiState.collectAsStateWithLifecycle()
     val auditAiState by viewModel.auditAiState.collectAsStateWithLifecycle()
     val rateSyncState by viewModel.rateSyncState.collectAsStateWithLifecycle()
-    val ratePillNotice by viewModel.ratePillNotice.collectAsStateWithLifecycle()
     val soundsEnabled by viewModel.soundsEnabled.collectAsStateWithLifecycle()
+    val activeToast by MetaClaraToast.current.collectAsStateWithLifecycle()
 
-    LaunchedEffect(ratePillNotice?.id) {
-        if (ratePillNotice != null) {
-            delay(2000L)
-            viewModel.clearRatePillNotice()
-        }
-    }
-
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+    LaunchedEffect(activeToast?.id) {
+        if (activeToast != null) {
+            delay(2200L)
+            MetaClaraToast.clear()
         }
     }
 
@@ -375,12 +366,6 @@ fun MetaClaraAppShell(
             contentWindowInsets = WindowInsets.safeDrawing.only(
                 WindowInsetsSides.Top + WindowInsetsSides.Horizontal
             ),
-            snackbarHost = {
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = 84.dp)
-                )
-            },
             bottomBar = {
                 if (loadedData != null) {
                     MetaClaraBottomBar(
@@ -506,6 +491,7 @@ fun MetaClaraAppShell(
                                         auditState = auditAiState,
                                         soundsEnabled = soundsEnabled,
                                         onToggleSounds = { enabled -> viewModel.setSoundsEnabled(enabled) },
+                                        onPlayTap = { viewModel.playTapSound() },
                                         onRunAudit = { viewModel.runWeeklyAudit() },
                                         onAcceptMicroChallenge = { report ->
                                             viewModel.acceptWeeklyMicroChallenge(report)
@@ -517,54 +503,20 @@ fun MetaClaraAppShell(
                                             revisitingOnboarding = true
                                         },
                                         onOpenSupport = { showSupportSheet = true },
-                                        onShowMessage = { msg ->
-                                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                                        onShowMessage = { msg, kind ->
+                                            showToast(msg, kind)
                                         }
                                     )
                                 }
                             }
 
-                            AnimatedVisibility(
-                                visible = ratePillNotice != null,
-                                enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { -it / 2 },
-                                exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 2 },
+                            FloatingToastPill(
+                                notice = activeToast,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
-                                    .padding(top = 54.dp)
-                                    .zIndex(50f)
-                            ) {
-                                val notice = ratePillNotice
-                                if (notice != null) {
-                                    val dotColor = if (notice.isOffline) AmberAlert else EmeraldPrimary
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = RatePillDarkBg.copy(alpha = 0.95f),
-                                        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.40f)),
-                                        shadowElevation = 8.dp,
-                                        modifier = Modifier.testTag("rate_update_pill")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor)
-                                            )
-                                            Text(
-                                                text = notice.text,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                                                fontWeight = FontWeight.Medium,
-                                                color = RatePillText,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                                    .padding(top = 56.dp, start = 16.dp, end = 16.dp)
+                                    .zIndex(100f)
+                            )
                         }
 
                         if (showCaptureSheet) {

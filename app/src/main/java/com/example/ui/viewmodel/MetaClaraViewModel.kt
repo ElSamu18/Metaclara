@@ -24,16 +24,16 @@ import com.example.data.model.WeeklyAuditReport
 import com.example.data.remote.ExchangeRateService
 import com.example.data.remote.FetchRatesResult
 import com.example.data.repository.FinanceDataSource
+import com.example.ui.components.ToastKind
+import com.example.ui.components.showToast
 import com.example.util.ExactCurrencyMath
 import com.example.util.MetaClaraSoundPlayer
 import com.example.util.NoOpSoundPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -81,12 +81,6 @@ data class RateSyncUiState(
     val lastKnownUsdtRate: Double = 0.0
 )
 
-data class RatePillNotice(
-    val id: Long = System.nanoTime(),
-    val text: String,
-    val isOffline: Boolean = false
-)
-
 data class MetaClaraDashboardState(
     val settings: UserSettings = UserSettings(),
     val pockets: List<Pocket> = emptyList(),
@@ -125,9 +119,6 @@ class MetaClaraViewModel(
 
     val ownerDisplayName: String get() = repository.ownerDisplayName
 
-    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val events = _events.asSharedFlow()
-
     private val _captureAiState = MutableStateFlow<CaptureAiState>(CaptureAiState.Idle)
     val captureAiState: StateFlow<CaptureAiState> = _captureAiState.asStateFlow()
 
@@ -136,9 +127,6 @@ class MetaClaraViewModel(
 
     private val _rateSyncState = MutableStateFlow(RateSyncUiState())
     val rateSyncState: StateFlow<RateSyncUiState> = _rateSyncState.asStateFlow()
-
-    private val _ratePillNotice = MutableStateFlow<RatePillNotice?>(null)
-    val ratePillNotice: StateFlow<RatePillNotice?> = _ratePillNotice.asStateFlow()
 
     private val _soundsEnabled = MutableStateFlow(true)
     val soundsEnabled: StateFlow<Boolean> = _soundsEnabled.asStateFlow()
@@ -232,7 +220,7 @@ class MetaClaraViewModel(
                 streakDays = current.streakDays,
                 lastStreakDate = current.lastStreakDate
             ).onFailure {
-                _events.tryEmit("No se pudo cambiar el tema.")
+                showToast("No se pudo cambiar el tema.", ToastKind.ERROR)
             }
         }
     }
@@ -244,12 +232,15 @@ class MetaClaraViewModel(
             runCatching { profileStore?.setSoundsEnabled(enabled) }
         }
         if (enabled) {
-            soundPlayer.playTap()
+            soundPlayer.playIncome()
+            showToast("Efectos de sonido activados", ToastKind.SUCCESS)
+        } else {
+            showToast("Efectos de sonido silenciados", ToastKind.WARNING)
         }
     }
 
-    fun clearRatePillNotice() {
-        _ratePillNotice.value = null
+    fun playTapSound() {
+        soundPlayer.playTap()
     }
 
     fun refreshExchangeRatesManual() {
@@ -323,10 +314,9 @@ class MetaClaraViewModel(
                     )
 
                     if (showPillOnSuccess) {
-                        _ratePillNotice.value = RatePillNotice(
-                            id = System.nanoTime(),
-                            text = "Tasa al día: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs.",
-                            isOffline = false
+                        showToast(
+                            "Tasa al día: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs.",
+                            ToastKind.SUCCESS
                         )
                     }
                 }
@@ -361,10 +351,9 @@ class MetaClaraViewModel(
                     )
 
                     if (showOfflineFeedback) {
-                        _ratePillNotice.value = RatePillNotice(
-                            id = System.nanoTime(),
-                            text = "Sin conexión · ${ExactCurrencyMath.formatRateVe(fallbackRate)} Bs.",
-                            isOffline = true
+                        showToast(
+                            "Sin conexión · ${ExactCurrencyMath.formatRateVe(fallbackRate)} Bs.",
+                            ToastKind.WARNING
                         )
                     }
                 }
@@ -421,10 +410,13 @@ class MetaClaraViewModel(
                         lastKnownUsdRate = if (cleanCurr == "USD") safeRate else _rateSyncState.value.lastKnownUsdRate,
                         lastKnownUsdtRate = if (cleanCurr == "USDT") safeRate else _rateSyncState.value.lastKnownUsdtRate
                     )
-                    _events.tryEmit("Tasa manual guardada: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs./$cleanCurr")
+                    showToast(
+                        "Tasa manual: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs./$cleanCurr",
+                        ToastKind.SUCCESS
+                    )
                 }
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Error al guardar configuración")
+                showToast(err.localizedMessage ?: "Error al guardar configuración", ToastKind.ERROR)
             }
         }
     }
@@ -485,7 +477,7 @@ class MetaClaraViewModel(
                     )
                 )
             }
-            _events.tryEmit("Configuración actualizada")
+            showToast("Configuración actualizada", ToastKind.SUCCESS)
         }
     }
 
@@ -634,7 +626,7 @@ class MetaClaraViewModel(
                 )
             }
             if (anyFailure != null) {
-                _events.tryEmit(anyFailure!!)
+                showToast(anyFailure!!, ToastKind.ERROR)
             } else {
                 if (editedItems.isNotEmpty()) {
                     if (editedItems.all { it.kind == TxKind.INCOME }) {
@@ -643,7 +635,7 @@ class MetaClaraViewModel(
                         soundPlayer.playExpense()
                     }
                 }
-                _events.tryEmit("Movimiento(s) guardados")
+                showToast("Movimiento(s) guardados", ToastKind.SUCCESS)
                 _captureAiState.value = CaptureAiState.Idle
                 onComplete()
             }
@@ -697,11 +689,14 @@ class MetaClaraViewModel(
                     } else {
                         soundPlayer.playExpense()
                     }
-                    _events.tryEmit("Registro guardado (tasa ${String.format(Locale.US, "%.2f", safeRate)} Bs.)")
+                    showToast(
+                        "Guardado · tasa ${ExactCurrencyMath.formatRateVe(safeRate)} Bs.",
+                        ToastKind.SUCCESS
+                    )
                     onComplete()
                 }
                 .onFailure { err ->
-                    _events.tryEmit(err.localizedMessage ?: "Error al guardar")
+                    showToast(err.localizedMessage ?: "Error al guardar", ToastKind.ERROR)
                 }
         }
     }
@@ -746,11 +741,11 @@ class MetaClaraViewModel(
         viewModelScope.launch {
             repository.editTransaction(currentUserId, oldTx, updatedTx)
                 .onSuccess {
-                    _events.tryEmit("Movimiento actualizado y saldo recalculado")
+                    showToast("Movimiento actualizado", ToastKind.SUCCESS)
                     onComplete()
                 }
                 .onFailure {
-                    _events.tryEmit(it.localizedMessage ?: "No se pudo editar el movimiento")
+                    showToast(it.localizedMessage ?: "No se pudo editar el movimiento", ToastKind.ERROR)
                 }
         }
     }
@@ -758,8 +753,8 @@ class MetaClaraViewModel(
     fun deleteTransaction(tx: TransactionItem) {
         viewModelScope.launch {
             repository.deleteTransaction(currentUserId, tx)
-                .onSuccess { _events.tryEmit("Movimiento eliminado") }
-                .onFailure { _events.tryEmit(it.localizedMessage ?: "No se pudo eliminar") }
+                .onSuccess { showToast("Movimiento eliminado", ToastKind.WARNING) }
+                .onFailure { showToast(it.localizedMessage ?: "No se pudo eliminar", ToastKind.ERROR) }
         }
     }
 
@@ -780,9 +775,10 @@ class MetaClaraViewModel(
                     completed = false
                 )
             ).onSuccess {
-                _events.tryEmit("Meta \"$title\" agregada")
+                soundPlayer.playIncome()
+                showToast("Meta \"$title\" agregada", ToastKind.SUCCESS)
             }.onFailure {
-                _events.tryEmit(it.localizedMessage ?: "Error al crear meta")
+                showToast(it.localizedMessage ?: "Error al crear meta", ToastKind.ERROR)
             }
         }
     }
@@ -809,9 +805,7 @@ class MetaClaraViewModel(
         if (fromAvailable) {
             val available = ExactCurrencyMath.roundMoney(snap.availableTodayPrimary)
             if (available <= 0.0 || calc.montoUsd > available + 0.001) {
-                _events.tryEmit(
-                    "Saldo disponible insuficiente. Registra primero un ingreso o selecciona 'Es un ingreso nuevo directo a la meta'."
-                )
+                showToast("Saldo disponible insuficiente", ToastKind.WARNING)
                 return
             }
         }
@@ -838,15 +832,17 @@ class MetaClaraViewModel(
                 } else {
                     soundPlayer.playIncome()
                 }
-                val msg = if (fromAvailable) {
-                    "Traspaso de ${ExactCurrencyMath.formatUsd(calc.montoUsd)} a \"${goal.title}\""
+                val msg = if (reachesComplete) {
+                    "¡Meta \"${goal.title}\" completada!"
+                } else if (fromAvailable) {
+                    "Abonado ${ExactCurrencyMath.formatUsd(calc.montoUsd)} a \"${goal.title}\""
                 } else {
-                    "Ingreso directo de ${ExactCurrencyMath.formatUsd(calc.montoUsd)} abonado a \"${goal.title}\""
+                    "Ingreso de ${ExactCurrencyMath.formatUsd(calc.montoUsd)} abonado a \"${goal.title}\""
                 }
-                _events.tryEmit(msg)
+                showToast(msg, ToastKind.SUCCESS)
                 onComplete()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Error al abonar")
+                showToast(err.localizedMessage ?: "Error al abonar", ToastKind.ERROR)
             }
         }
     }
@@ -869,7 +865,7 @@ class MetaClaraViewModel(
             tasaDelDia = rate
         )
         if (calc.montoUsd <= 0.0 || calc.montoUsd > goal.savedPrimary + 0.01) {
-            _events.tryEmit("El monto excede lo ahorrado en \"${goal.title}\".")
+            showToast("El monto excede lo ahorrado", ToastKind.WARNING)
             return
         }
         val origCurrency = if (calc.monedaDetectada == "VES") settings.secondaryCurrency else settings.primaryCurrency
@@ -890,14 +886,14 @@ class MetaClaraViewModel(
             ).onSuccess {
                 soundPlayer.playExpense()
                 val msg = if (transferToAvailable) {
-                    "Retiro pasado a tu saldo disponible"
+                    "Retiro pasado a saldo disponible"
                 } else {
-                    "Gasto directo registrado desde \"${goal.title}\""
+                    "Gasto desde \"${goal.title}\" registrado"
                 }
-                _events.tryEmit(msg)
+                showToast(msg, ToastKind.SUCCESS)
                 onComplete()
             }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "No se pudo realizar el retiro")
+                showToast(err.localizedMessage ?: "No se pudo realizar el retiro", ToastKind.ERROR)
             }
         }
     }
@@ -905,8 +901,8 @@ class MetaClaraViewModel(
     fun deleteGoal(goal: Goal) {
         viewModelScope.launch {
             repository.deleteGoal(currentUserId, goal)
-                .onSuccess { _events.tryEmit("Meta \"${goal.title}\" eliminada") }
-                .onFailure { _events.tryEmit(it.localizedMessage ?: "No se pudo eliminar la meta") }
+                .onSuccess { showToast("Meta \"${goal.title}\" eliminada", ToastKind.WARNING) }
+                .onFailure { showToast(it.localizedMessage ?: "No se pudo eliminar la meta", ToastKind.ERROR) }
         }
     }
 
@@ -950,9 +946,10 @@ class MetaClaraViewModel(
                     unlockAtMillis = System.currentTimeMillis() + 7L * 24L * 3600L * 1000L
                 )
             ).onSuccess {
-                _events.tryEmit("Micro-reto semanal activado")
+                soundPlayer.playIncome()
+                showToast("Micro-reto semanal activado", ToastKind.SUCCESS)
             }.onFailure {
-                _events.tryEmit(it.localizedMessage ?: "Error al guardar micro-reto")
+                showToast(it.localizedMessage ?: "Error al guardar micro-reto", ToastKind.ERROR)
             }
         }
     }

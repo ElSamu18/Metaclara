@@ -64,22 +64,70 @@ class AndroidSoundEffectsEngine(
     }
 
     override fun playIncome() {
-        // Dos notas ascendentes cálidas y cristalinas: C5 -> E5 en ~180 ms
+        // Dos tonos ascendentes limpios y cálidos: 523.25 Hz -> 659.25 Hz en 180 ms
         playSegments(
             listOf(
                 ToneSegment(
                     startFreqHz = 523.25,
                     startOffsetMs = 0,
-                    durationMs = 95,
-                    gain = 0.11,
+                    durationMs = 90,
+                    gain = 0.22,
                     shape = WaveShape.SINE,
-                    decayRate = 11.0
+                    decayRate = 9.5
                 ),
                 ToneSegment(
                     startFreqHz = 659.25,
-                    startOffsetMs = 72,
-                    durationMs = 115,
-                    gain = 0.12,
+                    startOffsetMs = 68,
+                    durationMs = 112,
+                    gain = 0.24,
+                    shape = WaveShape.TRIANGLE,
+                    decayRate = 8.5
+                )
+            )
+        )
+    }
+
+    override fun playExpense() {
+        // Tono descendente suave: 392.00 Hz -> 293.66 Hz en 140 ms
+        playSegments(
+            listOf(
+                ToneSegment(
+                    startFreqHz = 392.00,
+                    startOffsetMs = 0,
+                    durationMs = 65,
+                    gain = 0.20,
+                    shape = WaveShape.SINE,
+                    decayRate = 11.5
+                ),
+                ToneSegment(
+                    startFreqHz = 293.66,
+                    startOffsetMs = 50,
+                    durationMs = 90,
+                    gain = 0.22,
+                    shape = WaveShape.SINE,
+                    decayRate = 10.5
+                )
+            )
+        )
+    }
+
+    override fun playScanSuccess() {
+        // Destello digital rápido y nítido: 880 Hz -> 1174.66 Hz en 150 ms
+        playSegments(
+            listOf(
+                ToneSegment(
+                    startFreqHz = 880.00,
+                    startOffsetMs = 0,
+                    durationMs = 70,
+                    gain = 0.20,
+                    shape = WaveShape.SINE,
+                    decayRate = 12.0
+                ),
+                ToneSegment(
+                    startFreqHz = 1174.66,
+                    startOffsetMs = 55,
+                    durationMs = 95,
+                    gain = 0.22,
                     shape = WaveShape.TRIANGLE,
                     decayRate = 10.0
                 )
@@ -87,98 +135,50 @@ class AndroidSoundEffectsEngine(
         )
     }
 
-    override fun playExpense() {
-        // Toque suave y neutro de tono medio-bajo: G4 -> D4 en ~120 ms
-        playSegments(
-            listOf(
-                ToneSegment(
-                    startFreqHz = 392.00,
-                    startOffsetMs = 0,
-                    durationMs = 60,
-                    gain = 0.09,
-                    shape = WaveShape.SINE,
-                    decayRate = 14.0
-                ),
-                ToneSegment(
-                    startFreqHz = 293.66,
-                    startOffsetMs = 46,
-                    durationMs = 80,
-                    gain = 0.10,
-                    shape = WaveShape.SINE,
-                    decayRate = 13.0
-                )
-            )
-        )
-    }
-
-    override fun playScanSuccess() {
-        // Destello digital rápido y nítido: A5 -> D6 en ~140 ms
-        playSegments(
-            listOf(
-                ToneSegment(
-                    startFreqHz = 880.00,
-                    startOffsetMs = 0,
-                    durationMs = 68,
-                    gain = 0.10,
-                    shape = WaveShape.SINE,
-                    decayRate = 15.0
-                ),
-                ToneSegment(
-                    startFreqHz = 1174.66,
-                    startOffsetMs = 52,
-                    durationMs = 92,
-                    gain = 0.11,
-                    shape = WaveShape.TRIANGLE,
-                    decayRate = 12.0
-                )
-            )
-        )
-    }
-
     override fun playGoalComplete() {
-        // Acorde breve celebratorio de tres notas ascendentes: C5 -> E5 -> G5 en ~350 ms
+        // Acorde ascendente celebratorio de 3 notas: 523.25 -> 659.25 -> 783.99 Hz en 340 ms
         playSegments(
             listOf(
                 ToneSegment(
                     startFreqHz = 523.25,
                     startOffsetMs = 0,
-                    durationMs = 130,
-                    gain = 0.10,
+                    durationMs = 120,
+                    gain = 0.20,
                     shape = WaveShape.SINE,
-                    decayRate = 8.5
-                ),
-                ToneSegment(
-                    startFreqHz = 659.25,
-                    startOffsetMs = 90,
-                    durationMs = 145,
-                    gain = 0.11,
-                    shape = WaveShape.TRIANGLE,
                     decayRate = 8.0
                 ),
                 ToneSegment(
+                    startFreqHz = 659.25,
+                    startOffsetMs = 85,
+                    durationMs = 130,
+                    gain = 0.22,
+                    shape = WaveShape.TRIANGLE,
+                    decayRate = 7.5
+                ),
+                ToneSegment(
                     startFreqHz = 783.99,
-                    startOffsetMs = 185,
-                    durationMs = 175,
-                    gain = 0.13,
+                    startOffsetMs = 175,
+                    durationMs = 165,
+                    gain = 0.26,
                     shape = WaveShape.SINE,
-                    decayRate = 7.0
+                    decayRate = 6.5
                 )
             )
         )
     }
 
     override fun playTap() {
-        // Clic táctil ultra sutil (35 ms)
+        // Clic táctil breve (600 Hz, 45 ms)
         playSegments(
             listOf(
                 ToneSegment(
-                    startFreqHz = 960.0,
-                    endFreqHz = 620.0,
+                    startFreqHz = 600.0,
+                    endFreqHz = 480.0,
                     startOffsetMs = 0,
-                    durationMs = 35,
-                    gain = 0.08,
+                    durationMs = 45,
+                    gain = 0.18,
                     shape = WaveShape.SINE,
-                    decayRate = 32.0
+                    decayRate = 22.0
                 )
             )
         )
@@ -199,7 +199,11 @@ class AndroidSoundEffectsEngine(
     }
 
     private fun playBufferOnAudioTrack(samples: ShortArray) {
-        val byteCount = samples.size * 2
+        val tailPaddingSamples = SAMPLE_RATE_HZ / 40 // 25 ms silence tail prevents hardware clip
+        val padded = ShortArray(samples.size + tailPaddingSamples)
+        samples.copyInto(padded)
+
+        val byteCount = padded.size * 2
         val minBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE_HZ,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -209,7 +213,7 @@ class AndroidSoundEffectsEngine(
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
@@ -226,11 +230,11 @@ class AndroidSoundEffectsEngine(
 
         try {
             if (track.state != AudioTrack.STATE_INITIALIZED) return
-            val written = track.write(samples, 0, samples.size)
+            val written = track.write(padded, 0, padded.size)
             if (written <= 0) return
             track.play()
-            val durationMs = (samples.size * 1000L) / SAMPLE_RATE_HZ
-            Thread.sleep(durationMs + 35L)
+            val durationMs = (padded.size * 1000L) / SAMPLE_RATE_HZ
+            Thread.sleep(durationMs + 95L)
         } finally {
             runCatching {
                 if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
@@ -259,7 +263,7 @@ class AndroidSoundEffectsEngine(
                 val segSamples = (seg.durationMs * SAMPLE_RATE_HZ) / 1000
                 if (segSamples <= 0 || startSample >= totalSamples) continue
 
-                val safeGain = seg.gain.coerceIn(0.01, 0.25)
+                val safeGain = seg.gain.coerceIn(0.01, 0.35)
                 var phase = 0.0
                 val endSample = min(totalSamples, startSample + segSamples)
 

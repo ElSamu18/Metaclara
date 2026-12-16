@@ -87,7 +87,9 @@ import com.example.data.model.UserSettings
 import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.ToastKind
 import com.example.ui.components.bringIntoViewOnFocus
+import com.example.ui.components.showToast
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
@@ -444,6 +446,7 @@ private fun VoiceCaptureSection(
                 onAnalyzeVoiceText(spoken)
             } else {
                 micError = "No detectamos voz clara. Intenta hablar más cerca o usa la pestaña Texto."
+                showToast("No detectamos voz clara", ToastKind.WARNING)
             }
         }
     }
@@ -491,6 +494,7 @@ private fun VoiceCaptureSection(
                         speechLauncher.launch(intent)
                     } catch (_: ActivityNotFoundException) {
                         micError = "Tu dispositivo no tiene dictado por voz habilitado. Usa la pestaña Texto."
+                        showToast("Dictado por voz no disponible", ToastKind.ERROR)
                     }
                 },
                 enabled = !isLoading,
@@ -558,6 +562,7 @@ private fun OcrCaptureSection(
                 onAnalyzeImage(bmp)
             } else {
                 imageError = "No se pudo leer la imagen seleccionada."
+                showToast("No se pudo leer la imagen", ToastKind.ERROR)
             }
         }
     }
@@ -573,6 +578,7 @@ private fun OcrCaptureSection(
                 onAnalyzeImage(bmp)
             } else {
                 imageError = "No se pudo procesar la foto tomada."
+                showToast("No se pudo procesar la foto", ToastKind.ERROR)
             }
         }
     }

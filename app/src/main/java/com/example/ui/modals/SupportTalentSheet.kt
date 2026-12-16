@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.ToastKind
+import com.example.ui.components.showToast
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
@@ -211,6 +213,7 @@ fun SupportVenezuelanTalentCardContent(
                             onClick = {
                                 copyBinanceIdToClipboard(context, METACLARA_BINANCE_PAY_ID)
                                 copied = true
+                                showToast("ID de Binance copiado", ToastKind.SUCCESS)
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(

@@ -53,6 +53,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -229,6 +231,15 @@ fun PersistentBottomSheetDialog(
                     }
                 }
             }
+
+            val modalToast by MetaClaraToast.current.collectAsStateWithLifecycle()
+            FloatingToastPill(
+                notice = modalToast,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                    .zIndex(100f)
+            )
         }
     }
 }
