@@ -8,9 +8,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -20,6 +29,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -42,8 +53,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -76,11 +92,15 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ResumenScreen
 import com.example.ui.screens.SetupTutorialScreen
 import com.example.ui.screens.WelcomeScreen
+import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.MetaClaraTheme
+import com.example.ui.theme.RatePillDarkBg
+import com.example.ui.theme.RatePillText
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.ui.viewmodel.MetaClaraViewModel
 import com.example.ui.viewmodel.StreamUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -253,6 +273,14 @@ fun MetaClaraAppShell(
     val captureAiState by viewModel.captureAiState.collectAsStateWithLifecycle()
     val auditAiState by viewModel.auditAiState.collectAsStateWithLifecycle()
     val rateSyncState by viewModel.rateSyncState.collectAsStateWithLifecycle()
+    val ratePillNotice by viewModel.ratePillNotice.collectAsStateWithLifecycle()
+
+    LaunchedEffect(ratePillNotice?.id) {
+        if (ratePillNotice != null) {
+            delay(2000L)
+            viewModel.clearRatePillNotice()
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
@@ -410,80 +438,124 @@ fun MetaClaraAppShell(
 
                     is StreamUiState.Success -> {
                         val data = uiState.data
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            MetaClaraHeader(
-                                displayName = localProfile.displayName.ifBlank { viewModel.ownerDisplayName },
-                                settings = data.settings,
-                                rateSyncState = rateSyncState,
-                                showGreetingAndStreak = currentTab == MainTab.INICIO,
-                                onEditExchangeRate = { showExchangeRateSheet = true },
-                                onRefreshExchangeRate = { viewModel.refreshExchangeRatesManual() },
-                                onOpenSupport = { showSupportSheet = true },
-                                onToggleTheme = { viewModel.toggleTheme() }
-                            )
-
-                            when (currentTab) {
-                                MainTab.INICIO -> HomeScreen(
-                                    state = data,
-                                    onOpenCapture = {
-                                        viewModel.resetCaptureState()
-                                        initialCaptureKindName = TxKind.EXPENSE.name
-                                        showCaptureSheet = true
-                                    },
-                                    onOpenSavingsTab = { currentTab = MainTab.AHORRO },
-                                    onOpenAllMovements = { currentTab = MainTab.RESUMEN },
-                                    onEditTransaction = { editingTransactionId = it.id },
-                                    onDeleteTransaction = { viewModel.deleteTransaction(it) }
-                                )
-
-                                MainTab.AHORRO -> AhorroScreen(
-                                    state = data,
-                                    onCreateGoal = { title, target, date ->
-                                        viewModel.createGoal(title, target, date)
-                                    },
-                                    onContributeGoal = { goal, rawAmount, monedaInput, fromAvailable, conceptNote, onDone ->
-                                        viewModel.contributeToGoal(
-                                            goal = goal,
-                                            rawAmount = rawAmount,
-                                            monedaInput = monedaInput,
-                                            fromAvailable = fromAvailable,
-                                            conceptNote = conceptNote,
-                                            onComplete = onDone
-                                        )
-                                    },
-                                    onWithdrawGoal = { goal, rawAmount, monedaInput, reason, transferToAvailable, onDone ->
-                                        viewModel.withdrawFromGoal(
-                                            goal = goal,
-                                            rawAmount = rawAmount,
-                                            monedaInput = monedaInput,
-                                            reason = reason,
-                                            transferToAvailable = transferToAvailable,
-                                            onComplete = onDone
-                                        )
-                                    },
-                                    onDeleteGoal = { goal ->
-                                        viewModel.deleteGoal(goal)
-                                    }
-                                )
-
-                                MainTab.RESUMEN -> ResumenScreen(
-                                    state = data,
-                                    auditState = auditAiState,
-                                    onRunAudit = { viewModel.runWeeklyAudit() },
-                                    onAcceptMicroChallenge = { report ->
-                                        viewModel.acceptWeeklyMicroChallenge(report)
-                                    },
-                                    onEditTransaction = { editingTransactionId = it.id },
-                                    onDeleteTransaction = { viewModel.deleteTransaction(it) },
-                                    onOpenHelp = {
-                                        revisitPage = 0
-                                        revisitingOnboarding = true
-                                    },
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                MetaClaraHeader(
+                                    displayName = localProfile.displayName.ifBlank { viewModel.ownerDisplayName },
+                                    settings = data.settings,
+                                    rateSyncState = rateSyncState,
+                                    showGreetingAndStreak = currentTab == MainTab.INICIO,
+                                    onEditExchangeRate = { showExchangeRateSheet = true },
+                                    onRefreshExchangeRate = { viewModel.refreshExchangeRatesManual() },
                                     onOpenSupport = { showSupportSheet = true },
-                                    onShowMessage = { msg ->
-                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    }
+                                    onToggleTheme = { viewModel.toggleTheme() }
                                 )
+
+                                when (currentTab) {
+                                    MainTab.INICIO -> HomeScreen(
+                                        state = data,
+                                        onOpenCapture = {
+                                            viewModel.resetCaptureState()
+                                            initialCaptureKindName = TxKind.EXPENSE.name
+                                            showCaptureSheet = true
+                                        },
+                                        onOpenSavingsTab = { currentTab = MainTab.AHORRO },
+                                        onOpenAllMovements = { currentTab = MainTab.RESUMEN },
+                                        onEditTransaction = { editingTransactionId = it.id },
+                                        onDeleteTransaction = { viewModel.deleteTransaction(it) }
+                                    )
+
+                                    MainTab.AHORRO -> AhorroScreen(
+                                        state = data,
+                                        onCreateGoal = { title, target, date ->
+                                            viewModel.createGoal(title, target, date)
+                                        },
+                                        onContributeGoal = { goal, rawAmount, monedaInput, fromAvailable, conceptNote, onDone ->
+                                            viewModel.contributeToGoal(
+                                                goal = goal,
+                                                rawAmount = rawAmount,
+                                                monedaInput = monedaInput,
+                                                fromAvailable = fromAvailable,
+                                                conceptNote = conceptNote,
+                                                onComplete = onDone
+                                            )
+                                        },
+                                        onWithdrawGoal = { goal, rawAmount, monedaInput, reason, transferToAvailable, onDone ->
+                                            viewModel.withdrawFromGoal(
+                                                goal = goal,
+                                                rawAmount = rawAmount,
+                                                monedaInput = monedaInput,
+                                                reason = reason,
+                                                transferToAvailable = transferToAvailable,
+                                                onComplete = onDone
+                                            )
+                                        },
+                                        onDeleteGoal = { goal ->
+                                            viewModel.deleteGoal(goal)
+                                        }
+                                    )
+
+                                    MainTab.RESUMEN -> ResumenScreen(
+                                        state = data,
+                                        auditState = auditAiState,
+                                        onRunAudit = { viewModel.runWeeklyAudit() },
+                                        onAcceptMicroChallenge = { report ->
+                                            viewModel.acceptWeeklyMicroChallenge(report)
+                                        },
+                                        onEditTransaction = { editingTransactionId = it.id },
+                                        onDeleteTransaction = { viewModel.deleteTransaction(it) },
+                                        onOpenHelp = {
+                                            revisitPage = 0
+                                            revisitingOnboarding = true
+                                        },
+                                        onOpenSupport = { showSupportSheet = true },
+                                        onShowMessage = { msg ->
+                                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                                        }
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = ratePillNotice != null,
+                                enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { -it / 2 },
+                                exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 2 },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 54.dp)
+                                    .zIndex(50f)
+                            ) {
+                                val notice = ratePillNotice
+                                if (notice != null) {
+                                    val dotColor = if (notice.isOffline) AmberAlert else EmeraldPrimary
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = RatePillDarkBg.copy(alpha = 0.95f),
+                                        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.40f)),
+                                        shadowElevation = 8.dp,
+                                        modifier = Modifier.testTag("rate_update_pill")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor)
+                                            )
+                                            Text(
+                                                text = notice.text,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                                fontWeight = FontWeight.Medium,
+                                                color = RatePillText,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 

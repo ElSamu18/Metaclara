@@ -79,6 +79,12 @@ data class RateSyncUiState(
     val lastKnownUsdtRate: Double = 0.0
 )
 
+data class RatePillNotice(
+    val id: Long = System.nanoTime(),
+    val text: String,
+    val isOffline: Boolean = false
+)
+
 data class MetaClaraDashboardState(
     val settings: UserSettings = UserSettings(),
     val pockets: List<Pocket> = emptyList(),
@@ -127,6 +133,9 @@ class MetaClaraViewModel(
 
     private val _rateSyncState = MutableStateFlow(RateSyncUiState())
     val rateSyncState: StateFlow<RateSyncUiState> = _rateSyncState.asStateFlow()
+
+    private val _ratePillNotice = MutableStateFlow<RatePillNotice?>(null)
+    val ratePillNotice: StateFlow<RatePillNotice?> = _ratePillNotice.asStateFlow()
 
     private val baseStreams = combine(
         repository.observeSettings(currentUserId),
@@ -181,7 +190,7 @@ class MetaClaraViewModel(
             val currency = currentSettings?.primaryCurrency ?: cachedProfile?.preferredPrimaryCurrency ?: "USD"
             fetchExchangeRates(
                 targetCurrency = currency,
-                showToastOnSuccess = true,
+                showPillOnSuccess = false,
                 showOfflineFeedback = false
             )
         }
@@ -220,11 +229,15 @@ class MetaClaraViewModel(
         }
     }
 
+    fun clearRatePillNotice() {
+        _ratePillNotice.value = null
+    }
+
     fun refreshExchangeRatesManual() {
         val currency = currentSnapshot().settings.primaryCurrency.ifBlank { "USD" }
         fetchExchangeRates(
             targetCurrency = currency,
-            showToastOnSuccess = true,
+            showPillOnSuccess = true,
             showOfflineFeedback = true
         )
     }
@@ -233,14 +246,14 @@ class MetaClaraViewModel(
         val cleanCurr = newCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
         fetchExchangeRates(
             targetCurrency = cleanCurr,
-            showToastOnSuccess = true,
+            showPillOnSuccess = true,
             showOfflineFeedback = true
         )
     }
 
     fun fetchExchangeRates(
         targetCurrency: String? = null,
-        showToastOnSuccess: Boolean = true,
+        showPillOnSuccess: Boolean = false,
         showOfflineFeedback: Boolean = false
     ) {
         val cleanCurr = (targetCurrency ?: currentSnapshot().settings.primaryCurrency)
@@ -289,8 +302,12 @@ class MetaClaraViewModel(
                         lastKnownUsdtRate = result.parallelUsdtRate ?: prevState.lastKnownUsdtRate
                     )
 
-                    if (showToastOnSuccess) {
-                        _events.tryEmit("Tasa actualizada: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs./$cleanCurr")
+                    if (showPillOnSuccess) {
+                        _ratePillNotice.value = RatePillNotice(
+                            id = System.nanoTime(),
+                            text = "Tasa al día: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs.",
+                            isOffline = false
+                        )
                     }
                 }
 
@@ -324,8 +341,10 @@ class MetaClaraViewModel(
                     )
 
                     if (showOfflineFeedback) {
-                        _events.tryEmit(
-                            "Sin conexión · usando última tasa guardada (${ExactCurrencyMath.formatRateVe(fallbackRate)} Bs./$cleanCurr)"
+                        _ratePillNotice.value = RatePillNotice(
+                            id = System.nanoTime(),
+                            text = "Sin conexión · ${ExactCurrencyMath.formatRateVe(fallbackRate)} Bs.",
+                            isOffline = true
                         )
                     }
                 }
@@ -363,7 +382,7 @@ class MetaClaraViewModel(
                 if (currencyChangedWithoutManualRate) {
                     fetchExchangeRates(
                         targetCurrency = cleanCurr,
-                        showToastOnSuccess = true,
+                        showPillOnSuccess = true,
                         showOfflineFeedback = true
                     )
                 } else {

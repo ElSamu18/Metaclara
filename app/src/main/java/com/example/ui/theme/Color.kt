@@ -41,3 +41,7 @@ val UpdateModalDarkBorder = Color(0xFF1F2937)
 val UpdateModalTextPrimary = Color(0xFFF9FAFB)
 val UpdateModalTextSecondary = Color(0xFFD1D5DB)
 
+// Compact Rate Pill Palette
+val RatePillDarkBg = Color(0xFF111827)
+val RatePillText = Color(0xFFE2E8F0)
+

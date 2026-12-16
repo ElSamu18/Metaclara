@@ -71,7 +71,7 @@ val LocalModalKeyboardOpen = compositionLocalOf { false }
  * Exposes generous bottom safe-area breathing room for modal footers so action
  * buttons never sit flush against the bottom screen edge or navigation bar.
  */
-val LocalModalBottomSafePadding = compositionLocalOf { 28.dp }
+val LocalModalBottomSafePadding = compositionLocalOf { 32.dp }
 
 /**
  * Automatically scrolls the nearest scrollable ancestor so the focused input field
@@ -125,8 +125,13 @@ fun PersistentBottomSheetDialog(
     val keyboardController = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
     val isKeyboardOpen = imeBottomPx > 0
-    val bottomSafePadding = if (isKeyboardOpen) 14.dp else 28.dp
+    val bottomSafePadding = when {
+        isKeyboardOpen -> 16.dp
+        navBottomPx > 0 -> 32.dp
+        else -> 52.dp
+    }
 
     Dialog(
         onDismissRequest = { /* Intentionally ignored so keyboard/back/outside tap never auto-closes */ },
@@ -173,7 +178,7 @@ fun PersistentBottomSheetDialog(
             val availableHeight = if (isKeyboardOpen) {
                 (maxHeight - 8.dp).coerceAtLeast(180.dp)
             } else {
-                minOf(maxHeight * 0.90f, (maxHeight - 24.dp).coerceAtLeast(180.dp))
+                minOf(maxHeight * 0.84f, (maxHeight - 24.dp).coerceAtLeast(180.dp))
             }
             val sheetShape = if (isKeyboardOpen) {
                 RoundedCornerShape(24.dp)
