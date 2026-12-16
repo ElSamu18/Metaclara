@@ -15,10 +15,9 @@ const val APP_VERSION = "1.0.0"
 
 /**
  * URL pública del archivo version.json alojado en GitHub.
- * Reemplaza TU_USUARIO y TU_REPO por tu usuario y repositorio real de GitHub.
  */
 const val VERSION_CHECK_URL =
-    "https://raw.githubusercontent.com/TU_USUARIO/TU_REPO/main/public/version.json"
+    "https://raw.githubusercontent.com/ElSamu18/Metaclara/main/public/version.json"
 
 data class AppUpdateInfo(
     val version: String,
