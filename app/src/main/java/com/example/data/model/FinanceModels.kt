@@ -67,6 +67,8 @@ data class LocalProfile(
     val lastKnownUsdtRate: Double = 0.0,
     val lastRateUpdatedAt: Long = 0L,
     val lastRateSource: String = RateOrigin.MANUAL.name,
+    val manualUsdPinned: Boolean = false,
+    val manualUsdtPinned: Boolean = false,
     val soundsEnabled: Boolean = true
 ) {
     val rateOriginEnum: RateOrigin
@@ -79,6 +81,8 @@ data class UserSettings(
     val primaryCurrency: String = "USD",
     val secondaryCurrency: String = "VES",
     val exchangeRate: Double = 48.50,
+    val usdRate: Double = 0.0,
+    val usdtRate: Double = 0.0,
     val lastRateDate: String = "",
     val dailyLimitPrimary: Double = 40.0,
     val darkTheme: Boolean = true,
@@ -86,7 +90,22 @@ data class UserSettings(
     val lastStreakDate: String = "2026-12-13",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
-)
+) {
+    val effectiveUsdRate: Double
+        get() = when {
+            usdRate > 0.0 -> usdRate
+            else -> exchangeRate
+        }
+
+    val effectiveUsdtRate: Double
+        get() = when {
+            usdtRate > 0.0 -> usdtRate
+            else -> exchangeRate
+        }
+
+    fun rateForCurrency(currency: String): Double =
+        if (currency.equals("USDT", ignoreCase = true)) effectiveUsdtRate else effectiveUsdRate
+}
 
 data class DailyRate(
     val dateIso: String,
@@ -160,12 +179,16 @@ data class Goal(
     val title: String = "",
     val targetPrimary: Double = 1000.0,
     val savedPrimary: Double = 0.0,
+    val currency: String = "USD",
     val targetDateIso: String = "2027-06-01",
     val primaryGoal: Boolean = false,
     val completed: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
+    val effectiveCurrency: String
+        get() = if (currency.equals("USDT", ignoreCase = true)) "USDT" else "USD"
+
     val progressFraction: Float
         get() = if (targetPrimary <= 0.0) 0f else (savedPrimary / targetPrimary).toFloat().coerceIn(0f, 1f)
 
@@ -212,7 +235,11 @@ data class ParsedCaptureItem(
     val merchantRef: String?,
     val dateIso: String,
     val kind: TxKind = TxKind.EXPENSE,
-    val monedaDetectada: String = if (currency.equals("VES", ignoreCase = true)) "VES" else "USD",
+    val monedaDetectada: String = when {
+        currency.equals("VES", ignoreCase = true) || currency.equals("BS", ignoreCase = true) || currency.equals("BS.", ignoreCase = true) -> "VES"
+        currency.equals("USDT", ignoreCase = true) -> "USDT"
+        else -> "USD"
+    },
     val montoBs: Double = 0.0,
     val montoUsd: Double = convertedAmountPrimary,
     val tasaAplicada: Double = 1.0

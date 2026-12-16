@@ -88,6 +88,7 @@ import com.example.data.model.UserSettings
 import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.ThreeCurrencySelector
 import com.example.ui.components.ToastKind
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.components.showToast
@@ -95,6 +96,7 @@ import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.UsdtTeal
 import com.example.ui.viewmodel.CaptureAiState
 import com.example.util.ExactCurrencyMath
 import java.io.File
@@ -133,6 +135,7 @@ fun CaptureSheet(
     captureState: CaptureAiState,
     initialKind: TxKind = TxKind.EXPENSE,
     resolveRateForDate: (String) -> Double,
+    resolveRateForCurrencyAndDate: (String, String) -> Double = { _, dateIso -> resolveRateForDate(dateIso) },
     onAnalyzeText: (String, TxKind) -> Unit,
     onAnalyzeVoiceText: (String, TxKind) -> Unit,
     onAnalyzeImage: (Bitmap, TxKind) -> Unit,
@@ -250,9 +253,8 @@ fun CaptureSheet(
             if (captureState is CaptureAiState.ReadyToConfirm) {
                 ConfirmExtractedItemsSection(
                     items = captureState.items,
-                    primaryCurrency = settings.primaryCurrency,
                     secondaryCurrency = settings.secondaryCurrency,
-                    resolveRateForDate = resolveRateForDate,
+                    resolveRateForCurrencyAndDate = resolveRateForCurrencyAndDate,
                     onCancel = onResetAiState,
                     onConfirmAll = { confirmedItems ->
                         onConfirmAiItems(confirmedItems, captureState.source)
@@ -296,7 +298,7 @@ fun CaptureSheet(
                         selectedKind = selectedKind,
                         accent = activeAccent,
                         settings = settings,
-                        resolveRateForDate = resolveRateForDate,
+                        resolveRateForCurrencyAndDate = resolveRateForCurrencyAndDate,
                         onSaveManual = onSaveManual,
                         modifier = Modifier.weight(1f, fill = false)
                     )
@@ -322,9 +324,9 @@ private fun TextCaptureSection(
     var inputText by rememberSaveable { mutableStateOf("") }
     val isIncome = selectedKind == TxKind.INCOME
     val exampleText = if (isIncome) {
-        "Recibí \$80 por diseño y 2.400 Bs de pago móvil"
+        "Recibí \$80 por diseño, 25 USDT en Binance y 2.400 Bs de pago móvil"
     } else {
-        "Gasté \$8.50 en almuerzo y 1.500 Bs en café"
+        "Gasté \$8.50 en almuerzo, 15 USDT en Binance y 1.500 Bs en café"
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -668,9 +670,8 @@ private fun OcrCaptureSection(
 @Composable
 private fun ConfirmExtractedItemsSection(
     items: List<ParsedCaptureItem>,
-    primaryCurrency: String,
     secondaryCurrency: String,
-    resolveRateForDate: (String) -> Double,
+    resolveRateForCurrencyAndDate: (String, String) -> Double,
     onCancel: () -> Unit,
     onConfirmAll: (List<ParsedCaptureItem>) -> Unit,
     modifier: Modifier = Modifier
@@ -710,19 +711,30 @@ private fun ConfirmExtractedItemsSection(
         return normalized.toDoubleOrNull()
     }
 
+    fun normalizeCode(raw: String): String = when (raw.trim().uppercase()) {
+        "VES", "BS", "BS." -> "VES"
+        "USDT", "TETHER" -> "USDT"
+        else -> "USD"
+    }
+
     fun recalculateItem(
         currentItem: ParsedCaptureItem,
         rawAmount: Double,
         newMoneda: String,
         newDateIso: String
     ): ParsedCaptureItem {
-        val rate = resolveRateForDate(newDateIso)
+        val normalizedCode = normalizeCode(newMoneda)
+        val rate = resolveRateForCurrencyAndDate(normalizedCode, newDateIso)
         val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
             rawAmount = rawAmount,
-            monedaDetectada = newMoneda,
+            monedaDetectada = normalizedCode,
             tasaDelDia = rate
         )
-        val displayCurrency = if (calc.monedaDetectada == "VES") secondaryCurrency else primaryCurrency
+        val displayCurrency = when (calc.monedaDetectada) {
+            "VES" -> secondaryCurrency
+            "USDT" -> "USDT"
+            else -> "USD"
+        }
         return currentItem.copy(
             amount = ExactCurrencyMath.roundMoney(rawAmount),
             currency = displayCurrency,
@@ -751,16 +763,19 @@ private fun ConfirmExtractedItemsSection(
             )
 
         editableItems.forEachIndexed { index, item ->
-            val appliedRate = resolveRateForDate(item.dateIso)
-            val isVes = item.monedaDetectada.equals("VES", ignoreCase = true)
+            val monedaCode = normalizeCode(item.monedaDetectada)
+            val appliedRate = resolveRateForCurrencyAndDate(monedaCode, item.dateIso)
+            val isVes = monedaCode == "VES"
+            val isUsdt = monedaCode == "USDT"
             val isIncome = item.kind != TxKind.EXPENSE
             val itemAccent = if (isIncome) EmeraldPrimary else CoralDanger
             val liveCalc = ExactCurrencyMath.calculateFromDetectedCurrency(
                 rawAmount = item.amount,
-                monedaDetectada = if (isVes) "VES" else "USD",
+                monedaDetectada = monedaCode,
                 tasaDelDia = appliedRate
             )
             val categories = if (isIncome) CAPTURE_INCOME_CATEGORIES else CAPTURE_EXPENSE_CATEGORIES
+            val unitLabel = ExactCurrencyMath.normalizeCurrencyLabel(monedaCode)
 
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -810,85 +825,68 @@ private fun ConfirmExtractedItemsSection(
                             .bringIntoViewOnFocus()
                     )
 
+                    OutlinedTextField(
+                        value = rawAmountTexts[index] ?: String.format(Locale.US, "%.2f", item.amount),
+                        onValueChange = { raw ->
+                            rawAmountTexts[index] = raw
+                            val parsedAmt = parseInputAmount(raw)
+                            if (parsedAmt != null && parsedAmt > 0.0) {
+                                editableItems[index] = recalculateItem(
+                                    currentItem = item,
+                                    rawAmount = parsedAmt,
+                                    newMoneda = monedaCode,
+                                    newDateIso = item.dateIso
+                                )
+                            }
+                        },
+                        label = { Text("Monto leído ($unitLabel)") },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }
+                        ),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewOnFocus()
+                            .testTag("capture_read_amount_input_$index")
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = rawAmountTexts[index] ?: String.format(Locale.US, "%.2f", item.amount),
-                            onValueChange = { raw ->
-                                rawAmountTexts[index] = raw
-                                val parsedAmt = parseInputAmount(raw)
-                                if (parsedAmt != null && parsedAmt > 0.0) {
-                                    editableItems[index] = recalculateItem(
-                                        currentItem = item,
-                                        rawAmount = parsedAmt,
-                                        newMoneda = item.monedaDetectada,
-                                        newDateIso = item.dateIso
-                                    )
-                                }
-                            },
-                            label = { Text("Monto leído (${if (isVes) "Bs." else "USD"})") },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                }
-                            ),
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .bringIntoViewOnFocus()
-                                .testTag("capture_read_amount_input_$index")
+                        Text(
+                            text = "Moneda",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ext.textSecondary
                         )
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, ext.cardBorder),
-                            modifier = Modifier.testTag("capture_currency_toggle_$index")
-                        ) {
-                            Row(modifier = Modifier.padding(3.dp)) {
-                                listOf("VES" to "Bs.", "USD" to "USD").forEach { (code, label) ->
-                                    val selected = (code == "VES") == isVes
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .background(if (selected) itemAccent else Color.Transparent)
-                                            .clickable {
-                                                editableItems[index] = recalculateItem(
-                                                    currentItem = item,
-                                                    rawAmount = item.amount,
-                                                    newMoneda = code,
-                                                    newDateIso = item.dateIso
-                                                )
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                                            .testTag("capture_currency_${code.lowercase()}_$index"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (selected) Color.White else ext.textSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        ThreeCurrencySelector(
+                            selectedCurrency = monedaCode,
+                            accentColor = itemAccent,
+                            onSelect = { code ->
+                                editableItems[index] = recalculateItem(
+                                    currentItem = item,
+                                    rawAmount = item.amount,
+                                    newMoneda = code,
+                                    newDateIso = item.dateIso
+                                )
+                            },
+                            testTagPrefix = "capture_currency_$index"
+                        )
                     }
 
+                    val previewAccent = if (isUsdt) UsdtTeal else itemAccent
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = itemAccent.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, itemAccent.copy(alpha = 0.45f)),
+                        color = previewAccent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, previewAccent.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("capture_live_conversion_$index")
@@ -901,24 +899,29 @@ private fun ConfirmExtractedItemsSection(
                                 Icon(
                                     imageVector = Icons.Rounded.SwapHoriz,
                                     contentDescription = null,
-                                    tint = itemAccent,
+                                    tint = previewAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                val liveText = if (isVes) {
-                                    "${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}  →  ${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)}"
-                                } else {
-                                    "${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)}  →  ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}"
+                                val liveText = when {
+                                    isVes -> "${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}  →  ${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)}"
+                                    isUsdt -> "${ExactCurrencyMath.formatUsdt(liveCalc.montoUsd)}  →  ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}"
+                                    else -> "${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)}  →  ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}"
                                 }
                                 Text(
                                     text = liveText,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = itemAccent
+                                    color = previewAccent
                                 )
                             }
+                            val detectedLabel = when {
+                                isVes -> "Bolívares (VES)"
+                                isUsdt -> "Tether (USDT)"
+                                else -> "Dólares (USD)"
+                            }
                             Text(
-                                text = "Detectado: ${if (isVes) "Bolívares (VES)" else "Dólares (USD)"} · Tasa ${item.dateIso}: ${String.format(Locale.US, "%.2f", appliedRate)} Bs.",
+                                text = "Detectado: $detectedLabel · Tasa ${item.dateIso}: ${ExactCurrencyMath.formatRateVe(appliedRate)} Bs.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ext.textSecondary
                             )
@@ -1038,7 +1041,7 @@ private fun ManualCaptureSection(
     selectedKind: TxKind,
     accent: Color,
     settings: UserSettings,
-    resolveRateForDate: (String) -> Double,
+    resolveRateForCurrencyAndDate: (String, String) -> Double,
     onSaveManual: (String, Double, String, String, Boolean, TxKind, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1053,20 +1056,25 @@ private fun ManualCaptureSection(
 
     var title by rememberSaveable { mutableStateOf("") }
     var amountText by rememberSaveable { mutableStateOf("") }
-    var useSecondary by rememberSaveable { mutableStateOf(false) }
+    var selectedCurrency by rememberSaveable {
+        mutableStateOf(if (settings.primaryCurrency.equals("USDT", ignoreCase = true)) "USDT" else "USD")
+    }
     var selectedDateIso by rememberSaveable { mutableStateOf(todayIso) }
     val categories = if (isIncome) CAPTURE_INCOME_CATEGORIES else CAPTURE_EXPENSE_CATEGORIES
     var category by rememberSaveable(selectedKind) { mutableStateOf(categories.first()) }
     var isAnt by rememberSaveable { mutableStateOf(false) }
 
-    val currency = if (useSecondary) settings.secondaryCurrency else settings.primaryCurrency
-    val appliedRate = resolveRateForDate(selectedDateIso)
+    val appliedRate = resolveRateForCurrencyAndDate(selectedCurrency, selectedDateIso)
     val parsedAmount = parseManualFlexibleDecimal(amountText) ?: 0.0
     val liveCalc = ExactCurrencyMath.calculateFromDetectedCurrency(
         rawAmount = parsedAmount,
-        monedaDetectada = if (useSecondary) "VES" else "USD",
+        monedaDetectada = selectedCurrency,
         tasaDelDia = appliedRate
     )
+    val isVes = selectedCurrency == "VES"
+    val isUsdt = selectedCurrency == "USDT"
+    val unitLabel = ExactCurrencyMath.normalizeCurrencyLabel(selectedCurrency)
+    val previewAccent = if (isUsdt) UsdtTeal else accent
 
     Column(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -1097,60 +1105,44 @@ private fun ManualCaptureSection(
                     .testTag("manual_title_input")
             )
 
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it },
+                label = { Text("Monto ($unitLabel)") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                ),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewOnFocus()
+                    .testTag("manual_amount_input")
+            )
+
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text("Monto (${if (useSecondary) "Bs." else settings.primaryCurrency})") },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        }
-                    ),
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .bringIntoViewOnFocus()
-                        .testTag("manual_amount_input")
+                Text(
+                    text = "Moneda",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ext.textSecondary
                 )
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = ext.surfaceElevated,
-                border = BorderStroke(1.dp, ext.cardBorder)
-            ) {
-                Row(modifier = Modifier.padding(3.dp)) {
-                    listOf(true to "Bs.", false to settings.primaryCurrency).forEach { (vesFlag, label) ->
-                        val selected = useSecondary == vesFlag
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(if (selected) accent else Color.Transparent)
-                                .clickable { useSecondary = vesFlag }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag(if (vesFlag) "manual_currency_ves" else "manual_currency_usd"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) Color.White else ext.textSecondary
-                            )
-                        }
-                    }
-                }
+                ThreeCurrencySelector(
+                    selectedCurrency = selectedCurrency,
+                    accentColor = accent,
+                    onSelect = { selectedCurrency = it },
+                    testTagPrefix = "manual_currency"
+                )
             }
-        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1168,28 +1160,29 @@ private fun ManualCaptureSection(
                 label = { Text("Ayer") }
             )
             Text(
-                text = "Tasa ${selectedDateIso}: ${String.format(Locale.US, "%.2f", appliedRate)} Bs.",
+                text = "Tasa ${selectedDateIso}: ${ExactCurrencyMath.formatRateVe(appliedRate)} Bs.",
                 style = MaterialTheme.typography.labelMedium,
-                color = accent
+                color = previewAccent
             )
         }
 
         if (parsedAmount > 0.0) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = accent.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                color = previewAccent.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, previewAccent.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val conversionSummary = when {
+                    isVes -> "${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)} → ${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)}"
+                    isUsdt -> "${ExactCurrencyMath.formatUsdt(liveCalc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}"
+                    else -> "${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}"
+                }
                 Text(
-                    text = if (useSecondary) {
-                        "Congelado: ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)} → ${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)}"
-                    } else {
-                        "Congelado: ${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}"
-                    },
+                    text = "Congelado: $conversionSummary",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = accent,
+                    color = previewAccent,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
@@ -1244,7 +1237,7 @@ private fun ManualCaptureSection(
                     onSaveManual(
                         title.trim(),
                         parsedAmount,
-                        currency,
+                        selectedCurrency,
                         category,
                         if (isIncome) false else isAnt,
                         selectedKind,

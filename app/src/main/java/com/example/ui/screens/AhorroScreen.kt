@@ -64,11 +64,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.clickable
 import com.example.data.model.Goal
 import com.example.ui.components.AnimatedEmeraldProgressBar
 import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.UsdtBadgeChip
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.components.formatCurrency
 import com.example.ui.modals.ContributeGoalSheet
@@ -77,13 +79,14 @@ import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.UsdtTeal
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.util.ExactCurrencyMath
 
 @Composable
 fun AhorroScreen(
     state: MetaClaraDashboardState,
-    onCreateGoal: (String, Double, String) -> Unit,
+    onCreateGoal: (String, Double, String, String) -> Unit,
     onContributeGoal: (
         goal: Goal,
         rawAmount: Double,
@@ -285,13 +288,22 @@ fun AhorroScreen(
                                     }
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column {
-                                        Text(
-                                            text = goal.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = goal.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (goal.effectiveCurrency == "USDT") {
+                                                UsdtBadgeChip()
+                                            }
+                                        }
                                         Text(
                                             text = if (goal.primaryGoal) "Meta principal · ${goal.targetDateIso}" else "Obj. ${goal.targetDateIso}",
                                             style = MaterialTheme.typography.bodySmall,
@@ -327,15 +339,17 @@ fun AhorroScreen(
                             AnimatedEmeraldProgressBar(progress = goal.progressFraction)
                             Spacer(modifier = Modifier.height(10.dp))
 
+                            val goalCurrency = goal.effectiveCurrency
+                            val goalRate = settings.rateForCurrency(goalCurrency)
                             Column {
                                 Text(
-                                    text = "${formatCurrency(goal.savedPrimary, settings.primaryCurrency)} de ${formatCurrency(goal.targetPrimary, settings.primaryCurrency)}",
+                                    text = "${formatCurrency(goal.savedPrimary, goalCurrency)} de ${formatCurrency(goal.targetPrimary, goalCurrency)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "≈ ${ExactCurrencyMath.formatBsVe(ExactCurrencyMath.convertUsdToBs(goal.savedPrimary, settings.exchangeRate))}",
+                                    text = "≈ ${ExactCurrencyMath.formatBsVe(ExactCurrencyMath.convertUsdToBs(goal.savedPrimary, goalRate))}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ext.textSecondary
                                 )
@@ -406,10 +420,10 @@ fun AhorroScreen(
 
     if (showNewGoalDialog) {
         NewGoalDialog(
-            currency = settings.primaryCurrency,
+            initialCurrency = settings.primaryCurrency,
             onDismiss = { showNewGoalDialog = false },
-            onConfirm = { title, target, date ->
-                onCreateGoal(title, target, date)
+            onConfirm = { title, target, date, goalCurr ->
+                onCreateGoal(title, target, date, goalCurr)
                 showNewGoalDialog = false
             }
         )
@@ -445,7 +459,7 @@ fun AhorroScreen(
     deleteGoalTarget?.let { goal ->
         DeleteGoalConfirmationDialog(
             goal = goal,
-            currency = settings.primaryCurrency,
+            currency = goal.effectiveCurrency,
             onDismiss = { deleteGoalId = null },
             onConfirm = {
                 onDeleteGoal(goal)
@@ -457,9 +471,9 @@ fun AhorroScreen(
 
 @Composable
 private fun NewGoalDialog(
-    currency: String,
+    initialCurrency: String,
     onDismiss: () -> Unit,
-    onConfirm: (String, Double, String) -> Unit
+    onConfirm: (String, Double, String, String) -> Unit
 ) {
     val ext = LocalExtendedColors.current
     val focusManager = LocalFocusManager.current
@@ -467,6 +481,9 @@ private fun NewGoalDialog(
     var title by rememberSaveable { mutableStateOf("") }
     var targetText by rememberSaveable { mutableStateOf("1000") }
     var dateText by rememberSaveable { mutableStateOf("2027-06-01") }
+    var selectedCurrency by rememberSaveable {
+        mutableStateOf(if (initialCurrency.equals("USDT", ignoreCase = true)) "USDT" else "USD")
+    }
     val parsedTarget = parseFlexibleDecimal(targetText) ?: 0.0
     val canConfirm = title.isNotBlank() && parsedTarget > 0.0
 
@@ -528,10 +545,51 @@ private fun NewGoalDialog(
                         .bringIntoViewOnFocus()
                         .testTag("new_goal_title_input")
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Moneda del objetivo",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ext.textSecondary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ext.surfaceElevated,
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        modifier = Modifier.testTag("new_goal_currency_selector")
+                    ) {
+                        Row(modifier = Modifier.padding(3.dp)) {
+                            listOf("USD", "USDT").forEach { code ->
+                                val selected = selectedCurrency == code
+                                val activeColor = if (code == "USDT") UsdtTeal else EmeraldPrimary
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(if (selected) activeColor else Color.Transparent)
+                                        .clickable { selectedCurrency = code }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        .testTag("new_goal_currency_${code.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = code,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Color.White else ext.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = targetText,
                     onValueChange = { targetText = it },
-                    label = { Text("Objetivo ($currency)") },
+                    label = { Text("Objetivo ($selectedCurrency)") },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next
@@ -590,7 +648,7 @@ private fun NewGoalDialog(
                 Button(
                     onClick = {
                         if (canConfirm) {
-                            onConfirm(title.trim(), parsedTarget, dateText.trim())
+                            onConfirm(title.trim(), parsedTarget, dateText.trim(), selectedCurrency)
                         }
                     },
                     enabled = canConfirm,

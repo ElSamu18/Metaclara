@@ -50,16 +50,16 @@ class LocalFinanceEngine {
         val fallbackAmount = extractFirstNumber(textInput, preferVenezuelanFormat = monedaDetectada == "VES")
         if (fallbackAmount != null && fallbackAmount > 0.0) {
             val dateIso = extractDateIso(textInput, todayIso) ?: todayIso
-            val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
+            val appliedRate = resolveRateForCurrencyAndDate(monedaDetectada, dateIso, todayIso, rateHistory, settings)
             val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
                 rawAmount = fallbackAmount,
                 monedaDetectada = monedaDetectada,
                 tasaDelDia = appliedRate
             )
-            val displayCurrency = if (calc.monedaDetectada == "VES") {
-                settings.secondaryCurrency
-            } else {
-                if (textInput.lowercase().contains("usdt")) "USDT" else "USD"
+            val displayCurrency = when (calc.monedaDetectada) {
+                "VES" -> settings.secondaryCurrency
+                "USDT" -> "USDT"
+                else -> "USD"
             }
             val kind = detectTxKind(textInput, preferredKind)
             val category = detectCategory(textInput, kind)
@@ -86,7 +86,7 @@ class LocalFinanceEngine {
         }
 
         throw IllegalArgumentException(
-            "No encontramos un monto válido. Ejemplo: \"Gasté \$8.50 en almuerzo y 1.500 Bs en café\"."
+            "No encontramos un monto válido. Ejemplo: \"Gasté \$8.50 en almuerzo, 15 USDT en Binance y 1.500 Bs en café\"."
         )
     }
 
@@ -117,16 +117,16 @@ class LocalFinanceEngine {
             ?: throw IllegalStateException("Leímos el texto pero no encontramos el monto total. Usa Texto o Manual.")
 
         val dateIso = extractDateIso(rawText, todayIso) ?: todayIso
-        val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
+        val appliedRate = resolveRateForCurrencyAndDate(monedaDetectada, dateIso, todayIso, rateHistory, settings)
         val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
             rawAmount = amount,
             monedaDetectada = monedaDetectada,
             tasaDelDia = appliedRate
         )
-        val displayCurrency = if (calc.monedaDetectada == "VES") {
-            settings.secondaryCurrency
-        } else {
-            if (rawText.lowercase().contains("usdt")) "USDT" else "USD"
+        val displayCurrency = when (calc.monedaDetectada) {
+            "VES" -> settings.secondaryCurrency
+            "USDT" -> "USDT"
+            else -> "USD"
         }
         val ref = extractReference(lines)
         val merchant = extractMerchantTitle(lines)
@@ -338,16 +338,16 @@ class LocalFinanceEngine {
         val amount = extractFirstNumber(clause, preferVenezuelanFormat = monedaDetectada == "VES") ?: return null
         if (amount <= 0.0) return null
         val dateIso = extractDateIso(clause, todayIso) ?: todayIso
-        val appliedRate = resolveRateForDate(dateIso, rateHistory, settings.exchangeRate)
+        val appliedRate = resolveRateForCurrencyAndDate(monedaDetectada, dateIso, todayIso, rateHistory, settings)
         val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
             rawAmount = amount,
             monedaDetectada = monedaDetectada,
             tasaDelDia = appliedRate
         )
-        val displayCurrency = if (calc.monedaDetectada == "VES") {
-            settings.secondaryCurrency
-        } else {
-            if (clause.lowercase().contains("usdt")) "USDT" else "USD"
+        val displayCurrency = when (calc.monedaDetectada) {
+            "VES" -> settings.secondaryCurrency
+            "USDT" -> "USDT"
+            else -> "USD"
         }
         val kind = detectTxKind(clause, preferredKind)
         val category = detectCategory(clause, kind)
@@ -414,15 +414,17 @@ class LocalFinanceEngine {
                 .replace(Regex("""\b\d{1,4}[/-]\d{1,2}[/-]\d{2,4}\b"""), " ")
                 .replace(Regex("""\d+(?:[.,]\d+)?\s*%"""), " ")
 
-            val lineHasExplicitUsd = hasExplicitUsdMarker(rawLine)
+            val lineHasExplicitUsdt = hasExplicitUsdtMarker(rawLine)
+            val lineHasExplicitUsd = hasExplicitNonUsdtUsdMarker(rawLine)
             val lineHasExplicitVes = hasExplicitVesMarker(rawLine)
             val lineCurrency = when {
-                lineHasExplicitVes && !lineHasExplicitUsd -> "VES"
+                lineHasExplicitVes && !lineHasExplicitUsd && !lineHasExplicitUsdt -> "VES"
+                lineHasExplicitUsdt && !lineHasExplicitVes -> "USDT"
                 lineHasExplicitUsd && !lineHasExplicitVes -> "USD"
-                lineHasExplicitVes && lineHasExplicitUsd -> {
-                    // Prefer whichever appears right before a number or default to docCurrency
+                lineHasExplicitVes && (lineHasExplicitUsd || lineHasExplicitUsdt) -> {
                     if (Regex("""(bs\.?|ves)\s*\d""", RegexOption.IGNORE_CASE).containsMatchIn(rawLine)) "VES"
-                    else if (Regex("""(\$|usd|usdt)\s*\d""", RegexOption.IGNORE_CASE).containsMatchIn(rawLine)) "USD"
+                    else if (Regex("""(usdt|tether)\s*\d|\d\s*(usdt|tether)""", RegexOption.IGNORE_CASE).containsMatchIn(rawLine)) "USDT"
+                    else if (Regex("""(\$|usd)\s*\d|\d\s*(usd|\$)""", RegexOption.IGNORE_CASE).containsMatchIn(rawLine)) "USD"
                     else docCurrency
                 }
                 else -> docCurrency
@@ -444,7 +446,7 @@ class LocalFinanceEngine {
                 when {
                     hasTotalWord -> tier1Total.add(pair)
                     hasMontoWord -> tier2Monto.add(pair)
-                    lineHasExplicitVes || lineHasExplicitUsd -> tier3CurrencyLine.add(pair)
+                    lineHasExplicitVes || lineHasExplicitUsd || lineHasExplicitUsdt -> tier3CurrencyLine.add(pair)
                     else -> tier4Other.add(pair)
                 }
             }
@@ -493,10 +495,15 @@ class LocalFinanceEngine {
         return normalized.toDoubleOrNull()
     }
 
-    private fun hasExplicitUsdMarker(text: String): Boolean {
+    private fun hasExplicitUsdtMarker(text: String): Boolean {
+        val lower = normalizeAccents(text.lowercase())
+        return Regex("""\b(usdt|tether|binance(?:\s*pay)?|trc20|bep20)\b""").containsMatchIn(lower)
+    }
+
+    private fun hasExplicitNonUsdtUsdMarker(text: String): Boolean {
         val lower = normalizeAccents(text.lowercase())
         return text.contains("$") ||
-            Regex("""\b(usd|usdt|zelle|binance|dolar|dolares)\b""").containsMatchIn(lower)
+            Regex("""\b(usd|zelle|dolar|dolares)\b""").containsMatchIn(lower)
     }
 
     private fun hasExplicitVesMarker(text: String): Boolean {
@@ -513,39 +520,61 @@ class LocalFinanceEngine {
     }
 
     /**
-     * Strict smart currency classification ("VES" or "USD"):
+     * Strict smart currency classification ("VES", "USDT", or "USD"):
      * - "VES" if it mentions Bs/Bs./Bs.S/Bs.D/VES/Bolívares, RIF (J-/V-/G-), IVA 16%, or POS / Pago Móvil / national transfer without explicit `$`.
-     * - "USD" ONLY if `$`, `USD`, `USDT`, `Zelle` or `Binance` (or dólares) is explicitly present.
-     * - Default rule: Tickets, bank slips, or inputs without a clear `$`/USD marker default to "VES".
+     * - "USDT" if `USDT`, `Tether`, or `Binance` is explicitly present.
+     * - "USD" if `$`, `USD`, `Zelle` (or dólares) is explicitly present.
+     * - Default rule: Tickets, bank slips, or inputs without a clear `$`/USD/USDT marker default to "VES".
      */
     private fun detectMonedaDetectada(text: String, isReceiptOrTransfer: Boolean): String {
-        val explicitUsd = hasExplicitUsdMarker(text)
+        val explicitUsdt = hasExplicitUsdtMarker(text)
+        val explicitUsd = hasExplicitNonUsdtUsdMarker(text)
         val explicitVes = hasExplicitVesMarker(text)
         return when {
-            explicitVes && !explicitUsd -> "VES"
+            explicitVes && !explicitUsd && !explicitUsdt -> "VES"
+            explicitUsdt && !explicitVes -> "USDT"
             explicitUsd && !explicitVes -> "USD"
-            explicitVes && explicitUsd -> {
-                // If receipt has both (e.g. RIF + $ total vs Bs total), prefer explicit $ only if paired with amount and not Bs
-                val bsPairedWithNumber = Regex("""(bs\.?s?\.?d?|ves)\s*\d""", RegexOption.IGNORE_CASE).containsMatchIn(text)
-                if (bsPairedWithNumber) "VES" else "USD"
+            explicitVes && (explicitUsd || explicitUsdt) -> {
+                val bsPairedWithNumber = Regex("""(bs\.?s?\.?d?|ves)\s*\d|\d\s*(bs\.?s?\.?d?|ves)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+                val usdtPairedWithNumber = Regex("""(usdt|tether)\s*\d|\d\s*(usdt|tether)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+                when {
+                    bsPairedWithNumber -> "VES"
+                    usdtPairedWithNumber -> "USDT"
+                    explicitUsdt && !explicitUsd -> "USDT"
+                    else -> "USD"
+                }
             }
-            // No clear symbol: default to VES (covers tickets, POS, bank slips, and ambiguous amounts)
             else -> if (isReceiptOrTransfer) "VES" else "VES"
         }
     }
 
-    private fun resolveRateForDate(
+    private fun resolveRateForCurrencyAndDate(
+        monedaDetectada: String,
         dateIso: String,
+        todayIso: String,
         rateHistory: List<DailyRate>,
-        fallbackRate: Double
+        settings: UserSettings
     ): Double {
+        val fallbackForCurrency = when {
+            monedaDetectada.equals("USDT", ignoreCase = true) -> settings.effectiveUsdtRate
+            monedaDetectada.equals("USD", ignoreCase = true) -> settings.effectiveUsdRate
+            else -> settings.rateForCurrency(settings.primaryCurrency)
+        }
+        if (dateIso == todayIso) {
+            return ExactCurrencyMath.roundRate(fallbackForCurrency)
+        }
+        if (monedaDetectada.equals("USDT", ignoreCase = true) && settings.effectiveUsdtRate > 0.0 &&
+            settings.effectiveUsdtRate != settings.effectiveUsdRate
+        ) {
+            return ExactCurrencyMath.roundRate(settings.effectiveUsdtRate)
+        }
         val exact = rateHistory.firstOrNull { it.dateIso == dateIso }?.rate
         if (exact != null && exact > 0.0) return ExactCurrencyMath.roundRate(exact)
         val prior = rateHistory
             .filter { it.dateIso <= dateIso && it.rate > 0.0 }
             .maxByOrNull { it.dateIso }
             ?.rate
-        return ExactCurrencyMath.roundRate(prior ?: fallbackRate)
+        return ExactCurrencyMath.roundRate(prior ?: fallbackForCurrency)
     }
 
     private fun detectTxKind(text: String, preferredKind: TxKind? = null): TxKind {
@@ -617,7 +646,7 @@ class LocalFinanceEngine {
 
     private fun cleanTitle(clause: String, fallbackCategory: String): String {
         var cleaned = clause
-            .replace(Regex("""\b(gast[eé]|pagu[eé]|compr[eé]|recib[ií]|cobr[eé]|en|de|por|para|un|una|el|la|los|las|usd|usdt|bs\.?|ves|d[oó]lares|bol[ií]vares)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\b(gast[eé]|pagu[eé]|compr[eé]|recib[ií]|cobr[eé]|en|de|por|para|un|una|el|la|los|las|usd|usdt|tether|bs\.?|ves|d[oó]lares|bol[ií]vares)\b""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""\$\s*\d+(?:[.,]\d+)?"""), " ")
             .replace(Regex("""\d+(?:[.,]\d+)?"""), " ")
             .replace(Regex("""\s+"""), " ")

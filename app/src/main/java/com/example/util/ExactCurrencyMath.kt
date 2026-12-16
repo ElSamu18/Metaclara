@@ -82,7 +82,8 @@ object ExactCurrencyMath {
         val safeRate = roundRate(rateForDate)
         val isSecondary = originalCurrency.equals(secondaryCurrency, ignoreCase = true) ||
             originalCurrency.equals("VES", ignoreCase = true) ||
-            originalCurrency.equals("BS", ignoreCase = true)
+            originalCurrency.equals("BS", ignoreCase = true) ||
+            originalCurrency.equals("BS.", ignoreCase = true)
 
         return if (isSecondary) {
             val bs = roundMoney(originalAmount)
@@ -103,9 +104,9 @@ object ExactCurrencyMath {
     )
 
     /**
-     * Strict formula based on monedaDetectada ("VES" or "USD"):
+     * Strict formula based on monedaDetectada ("VES", "USD", or "USDT"):
      * - VES: rawAmount is montoBs -> montoUsd = montoBs / tasaDelDia (never multiply!)
-     * - USD: rawAmount is montoUsd -> montoBs = montoUsd * tasaDelDia
+     * - USD / USDT: rawAmount is montoUsd -> montoBs = montoUsd * tasaDelDia
      */
     fun calculateFromDetectedCurrency(
         rawAmount: Double,
@@ -114,27 +115,47 @@ object ExactCurrencyMath {
     ): DetectedCurrencyAmounts {
         val safeRate = roundRate(tasaDelDia)
         val safeAmount = roundMoney(rawAmount.coerceAtLeast(0.0))
-        val isVes = monedaDetectada.equals("VES", ignoreCase = true) ||
-            monedaDetectada.equals("BS", ignoreCase = true)
-        return if (isVes) {
-            val montoBs = safeAmount
-            val montoUsd = if (montoBs > 0.0) convertBsToUsd(montoBs, safeRate).coerceAtLeast(0.01) else 0.0
-            DetectedCurrencyAmounts(
-                monedaDetectada = "VES",
-                montoBs = montoBs,
-                montoUsd = montoUsd,
-                tasaAplicada = safeRate
-            )
-        } else {
-            val montoUsd = safeAmount
-            val montoBs = if (montoUsd > 0.0) convertUsdToBs(montoUsd, safeRate) else 0.0
-            DetectedCurrencyAmounts(
-                monedaDetectada = "USD",
-                montoBs = montoBs,
-                montoUsd = montoUsd,
-                tasaAplicada = safeRate
-            )
+        val upper = monedaDetectada.trim().uppercase()
+        val isVes = upper == "VES" || upper == "BS" || upper == "BS."
+        val isUsdt = upper == "USDT" || upper == "TETHER"
+        return when {
+            isVes -> {
+                val montoBs = safeAmount
+                val montoUsd = if (montoBs > 0.0) convertBsToUsd(montoBs, safeRate).coerceAtLeast(0.01) else 0.0
+                DetectedCurrencyAmounts(
+                    monedaDetectada = "VES",
+                    montoBs = montoBs,
+                    montoUsd = montoUsd,
+                    tasaAplicada = safeRate
+                )
+            }
+            isUsdt -> {
+                val montoUsd = safeAmount
+                val montoBs = if (montoUsd > 0.0) convertUsdToBs(montoUsd, safeRate) else 0.0
+                DetectedCurrencyAmounts(
+                    monedaDetectada = "USDT",
+                    montoBs = montoBs,
+                    montoUsd = montoUsd,
+                    tasaAplicada = safeRate
+                )
+            }
+            else -> {
+                val montoUsd = safeAmount
+                val montoBs = if (montoUsd > 0.0) convertUsdToBs(montoUsd, safeRate) else 0.0
+                DetectedCurrencyAmounts(
+                    monedaDetectada = "USD",
+                    montoBs = montoBs,
+                    montoUsd = montoUsd,
+                    tasaAplicada = safeRate
+                )
+            }
         }
+    }
+
+    fun normalizeCurrencyLabel(rawCurrency: String): String = when (rawCurrency.trim().uppercase()) {
+        "VES", "BS", "BS." -> "Bs."
+        "USDT", "TETHER" -> "USDT"
+        else -> "USD"
     }
 
     fun formatBsVe(amount: Double): String {
@@ -157,4 +178,13 @@ object ExactCurrencyMath {
 
     fun formatUsd(amount: Double): String =
         java.lang.String.format(java.util.Locale.US, "$%,.2f USD", roundMoney(amount))
+
+    fun formatUsdt(amount: Double): String =
+        java.lang.String.format(java.util.Locale.US, "%,.2f USDT", roundMoney(amount))
+
+    fun formatUnit(amount: Double, currency: String): String = when (normalizeCurrencyLabel(currency)) {
+        "Bs." -> formatBsVe(amount)
+        "USDT" -> formatUsdt(amount)
+        else -> formatUsd(amount)
+    }
 }

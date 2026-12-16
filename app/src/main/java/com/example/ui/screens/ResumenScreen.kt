@@ -39,6 +39,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -78,6 +79,7 @@ import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.SkyInfo
+import com.example.ui.theme.UsdtTeal
 import com.example.ui.theme.VioletAccent
 import com.example.ui.viewmodel.AuditAiState
 import com.example.ui.viewmodel.MetaClaraDashboardState
@@ -174,6 +176,57 @@ fun ResumenScreen(
     }
     val netUsd = remember(sumInUsd, sumOutUsd) {
         ExactCurrencyMath.subtract(sumInUsd, sumOutUsd)
+    }
+    val netUsdOnly = remember(filteredTransactions) {
+        val inNonUsdt = ExactCurrencyMath.sumAmounts(
+            filteredTransactions
+                .filter {
+                    (it.kindEnum == TxKind.INCOME || it.kindEnum == TxKind.REPAYMENT) &&
+                        !it.originalCurrency.equals("USDT", ignoreCase = true)
+                }
+                .map { it.frozenUsd }
+        )
+        val outNonUsdt = ExactCurrencyMath.sumAmounts(
+            filteredTransactions
+                .filter {
+                    it.kindEnum == TxKind.EXPENSE &&
+                        !it.originalCurrency.equals("USDT", ignoreCase = true)
+                }
+                .map { it.frozenUsd }
+        )
+        ExactCurrencyMath.subtract(inNonUsdt, outNonUsdt)
+    }
+    val netUsdtOnly = remember(filteredTransactions) {
+        val inUsdt = ExactCurrencyMath.sumAmounts(
+            filteredTransactions
+                .filter {
+                    (it.kindEnum == TxKind.INCOME || it.kindEnum == TxKind.REPAYMENT) &&
+                        it.originalCurrency.equals("USDT", ignoreCase = true)
+                }
+                .map { it.frozenUsd }
+        )
+        val outUsdt = ExactCurrencyMath.sumAmounts(
+            filteredTransactions
+                .filter {
+                    it.kindEnum == TxKind.EXPENSE &&
+                        it.originalCurrency.equals("USDT", ignoreCase = true)
+                }
+                .map { it.frozenUsd }
+        )
+        ExactCurrencyMath.subtract(inUsdt, outUsdt)
+    }
+    val netBsEquivalent = remember(filteredTransactions) {
+        val inBs = ExactCurrencyMath.sumAmounts(
+            filteredTransactions
+                .filter { it.kindEnum == TxKind.INCOME || it.kindEnum == TxKind.REPAYMENT }
+                .map { it.frozenBs }
+        )
+        val outBs = ExactCurrencyMath.sumAmounts(
+            filteredTransactions
+                .filter { it.kindEnum == TxKind.EXPENSE }
+                .map { it.frozenBs }
+        )
+        ExactCurrencyMath.subtract(inBs, outBs)
     }
 
     Box(
@@ -375,38 +428,89 @@ fun ResumenScreen(
                         border = BorderStroke(1.dp, ext.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column {
-                                Text("Ingresos", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
-                                Text(
-                                    text = "+${formatCurrency(sumInUsd, settings.primaryCurrency)}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EmeraldPrimary
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text("Ingresos", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                    Text(
+                                        text = "+${formatCurrency(sumInUsd, "USD")}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldPrimary
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Egresos", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                    Text(
+                                        text = "-${formatCurrency(sumOutUsd, "USD")}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CoralDanger
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("Balance", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+                                    val netSign = if (netUsd >= 0.0) "+" else "-"
+                                    Text(
+                                        text = "$netSign${formatCurrency(abs(netUsd), "USD")}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (netUsd >= 0.0) EmeraldPrimary else CoralDanger
+                                    )
+                                }
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Egresos", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
+
+                            HorizontalDivider(color = ext.cardBorder)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("resumen_currency_breakdown_row"),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val usdPrefix = if (netUsdOnly >= 0.0) "+" else "-"
+                                    val usdtPrefix = if (netUsdtOnly >= 0.0) "+" else "-"
+                                    Surface(
+                                        color = ext.emeraldSoft,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "USD: $usdPrefix${formatCurrency(abs(netUsdOnly), "USD")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = EmeraldPrimary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        color = UsdtTeal.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "USDT: $usdtPrefix${String.format(Locale.US, "%,.2f", abs(netUsdtOnly))}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = UsdtTeal,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                val bsPrefix = if (netBsEquivalent >= 0.0) "" else "-"
                                 Text(
-                                    text = "-${formatCurrency(sumOutUsd, settings.primaryCurrency)}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CoralDanger
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("Balance", style = MaterialTheme.typography.labelSmall, color = ext.textSecondary)
-                                val netSign = if (netUsd >= 0.0) "+" else "-"
-                                Text(
-                                    text = "$netSign${formatCurrency(abs(netUsd), settings.primaryCurrency)}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (netUsd >= 0.0) EmeraldPrimary else CoralDanger
+                                    text = "≈ $bsPrefix${ExactCurrencyMath.formatBsVe(abs(netBsEquivalent))} (histórico congelado)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.textSecondary,
+                                    modifier = Modifier.testTag("resumen_total_bs_equivalent")
                                 )
                             }
                         }

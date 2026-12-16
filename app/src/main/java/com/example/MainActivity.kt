@@ -436,6 +436,7 @@ fun MetaClaraAppShell(
                                     settings = data.settings,
                                     rateSyncState = rateSyncState,
                                     showGreetingAndStreak = currentTab == MainTab.INICIO,
+                                    onSwitchCurrency = { newCurr -> viewModel.switchPrimaryCurrency(newCurr) },
                                     onEditExchangeRate = { showExchangeRateSheet = true },
                                     onRefreshExchangeRate = { viewModel.refreshExchangeRatesManual() },
                                     onOpenSupport = { showSupportSheet = true },
@@ -458,8 +459,8 @@ fun MetaClaraAppShell(
 
                                     MainTab.AHORRO -> AhorroScreen(
                                         state = data,
-                                        onCreateGoal = { title, target, date ->
-                                            viewModel.createGoal(title, target, date)
+                                        onCreateGoal = { title, target, date, currency ->
+                                            viewModel.createGoal(title, target, date, currency)
                                         },
                                         onContributeGoal = { goal, rawAmount, monedaInput, fromAvailable, conceptNote, onDone ->
                                             viewModel.contributeToGoal(
@@ -528,6 +529,9 @@ fun MetaClaraAppShell(
                                 captureState = captureAiState,
                                 initialKind = resolvedInitialKind,
                                 resolveRateForDate = { dateIso -> data.resolveRateForDate(dateIso) },
+                                resolveRateForCurrencyAndDate = { curr, dateIso ->
+                                    data.resolveRateForCurrencyAndDate(curr, dateIso)
+                                },
                                 onAnalyzeText = { text, kind -> viewModel.analyzeNaturalText(text, kind) },
                                 onAnalyzeVoiceText = { spoken, kind -> viewModel.analyzeVoiceText(spoken, kind) },
                                 onAnalyzeImage = { bmp, kind -> viewModel.analyzeReceiptImage(bmp, kind) },
@@ -554,6 +558,9 @@ fun MetaClaraAppShell(
                                 tx = txToEdit,
                                 settings = data.settings,
                                 resolveRateForDate = { dateIso -> data.resolveRateForDate(dateIso) },
+                                resolveRateForCurrencyAndDate = { curr, dateIso ->
+                                    data.resolveRateForCurrencyAndDate(curr, dateIso)
+                                },
                                 onSaveEdit = { oldTx, newTitle, newAmt, newMoneda, newKind, newCat, isAnt, newDate ->
                                     viewModel.editTransaction(
                                         oldTx = oldTx,
@@ -577,9 +584,16 @@ fun MetaClaraAppShell(
                                 rateSyncState = rateSyncState,
                                 rateHistory = data.rateHistory,
                                 onSwitchCurrency = { newCurr -> viewModel.switchPrimaryCurrency(newCurr) },
-                                onRefreshAutoRate = { viewModel.refreshExchangeRatesManual() },
-                                onSave = { pCurr, sCurr, rate, limit ->
-                                    viewModel.saveExchangeAndBudgetSettings(pCurr, sCurr, rate, limit)
+                                onRefreshAutoRate = { viewModel.refreshAutoRatesFromNetwork() },
+                                onSave = { pCurr, sCurr, rate, limit, manualUsdRate, manualUsdtRate ->
+                                    viewModel.saveExchangeAndBudgetSettings(
+                                        primaryCurrency = pCurr,
+                                        secondaryCurrency = sCurr,
+                                        exchangeRate = rate,
+                                        dailyLimitPrimary = limit,
+                                        manualUsdRate = manualUsdRate,
+                                        manualUsdtRate = manualUsdtRate
+                                    )
                                 },
                                 onDismiss = { showExchangeRateSheet = false }
                             )

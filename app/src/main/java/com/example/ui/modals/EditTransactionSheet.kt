@@ -60,10 +60,12 @@ import com.example.data.model.UserSettings
 import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.ThreeCurrencySelector
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.UsdtTeal
 import com.example.util.ExactCurrencyMath
 import java.util.Locale
 
@@ -80,6 +82,7 @@ fun EditTransactionSheet(
     tx: TransactionItem,
     settings: UserSettings,
     resolveRateForDate: (String) -> Double,
+    resolveRateForCurrencyAndDate: (String, String) -> Double = { _, dateIso -> resolveRateForDate(dateIso) },
     onSaveEdit: (
         oldTx: TransactionItem,
         newTitle: String,
@@ -96,16 +99,18 @@ fun EditTransactionSheet(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val initialIsVes = tx.originalCurrency.equals("VES", ignoreCase = true) ||
-        tx.originalCurrency.equals("BS", ignoreCase = true) ||
-        tx.originalCurrency.equals(settings.secondaryCurrency, ignoreCase = true)
-    val initialAmount = if (initialIsVes) tx.frozenBs else tx.frozenUsd
+    val initialCurrencyCode = when (tx.originalCurrency.trim().uppercase()) {
+        "VES", "BS", "BS." -> "VES"
+        "USDT", "TETHER" -> "USDT"
+        else -> if (tx.originalCurrency.equals(settings.secondaryCurrency, ignoreCase = true)) "VES" else "USD"
+    }
+    val initialAmount = if (initialCurrencyCode == "VES") tx.frozenBs else tx.frozenUsd
 
     var title by rememberSaveable(tx.id) { mutableStateOf(tx.title) }
     var selectedKind by rememberSaveable(tx.id) {
         mutableStateOf(if (tx.kindEnum == TxKind.EXPENSE) TxKind.EXPENSE else TxKind.INCOME)
     }
-    var isVes by rememberSaveable(tx.id) { mutableStateOf(initialIsVes) }
+    var selectedCurrency by rememberSaveable(tx.id) { mutableStateOf(initialCurrencyCode) }
     var amountText by rememberSaveable(tx.id) {
         mutableStateOf(String.format(Locale.US, "%.2f", initialAmount))
     }
@@ -117,12 +122,21 @@ fun EditTransactionSheet(
     val accent = if (selectedKind == TxKind.INCOME) EmeraldPrimary else CoralDanger
 
     val parsedAmount = parseEditDecimal(amountText) ?: 0.0
-    val appliedRate = if (tx.frozenRate > 0.0) tx.frozenRate else resolveRateForDate(tx.dateIso)
+    val currencyChanged = selectedCurrency != initialCurrencyCode
+    val appliedRate = if (!currencyChanged && tx.frozenRate > 0.0) {
+        tx.frozenRate
+    } else {
+        resolveRateForCurrencyAndDate(selectedCurrency, tx.dateIso)
+    }
     val liveCalc = ExactCurrencyMath.calculateFromDetectedCurrency(
         rawAmount = parsedAmount,
-        monedaDetectada = if (isVes) "VES" else "USD",
+        monedaDetectada = selectedCurrency,
         tasaDelDia = appliedRate
     )
+    val isVes = selectedCurrency == "VES"
+    val isUsdt = selectedCurrency == "USDT"
+    val unitLabel = ExactCurrencyMath.normalizeCurrencyLabel(selectedCurrency)
+    val previewAccent = if (isUsdt) UsdtTeal else accent
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
         val isKeyboardOpen = LocalModalKeyboardOpen.current
@@ -222,66 +236,50 @@ fun EditTransactionSheet(
                     .testTag("edit_tx_title_input")
             )
 
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it },
+                label = { Text("Monto ($unitLabel)") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                ),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewOnFocus()
+                    .testTag("edit_tx_amount_input")
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text("Monto (${if (isVes) "Bs." else "USD"})") },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        }
-                    ),
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .bringIntoViewOnFocus()
-                        .testTag("edit_tx_amount_input")
+                Text(
+                    text = "Moneda",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ext.textSecondary
                 )
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = ext.surfaceElevated,
-                    border = BorderStroke(1.dp, ext.cardBorder)
-                ) {
-                    Row(modifier = Modifier.padding(3.dp)) {
-                        listOf(true to "Bs.", false to "USD").forEach { (vesFlag, label) ->
-                            val selected = isVes == vesFlag
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(if (selected) accent else Color.Transparent)
-                                    .clickable { isVes = vesFlag }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else ext.textSecondary
-                                )
-                            }
-                        }
-                    }
-                }
+                ThreeCurrencySelector(
+                    selectedCurrency = selectedCurrency,
+                    accentColor = accent,
+                    onSelect = { selectedCurrency = it },
+                    testTagPrefix = "edit_tx_currency"
+                )
             }
 
             if (parsedAmount > 0.0) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = accent.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    color = previewAccent.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, previewAccent.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -291,19 +289,20 @@ fun EditTransactionSheet(
                         Icon(
                             imageVector = Icons.Rounded.SwapHoriz,
                             contentDescription = null,
-                            tint = accent,
+                            tint = previewAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
+                        val conversionText = when {
+                            isVes -> "${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)} → ${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)}"
+                            isUsdt -> "${ExactCurrencyMath.formatUsdt(liveCalc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}"
+                            else -> "${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)}"
+                        }
                         Text(
-                            text = if (isVes) {
-                                "${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)} → ${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)} (Tasa ${String.format(Locale.US, "%.2f", appliedRate)})"
-                            } else {
-                                "${ExactCurrencyMath.formatUsd(liveCalc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(liveCalc.montoBs)} (Tasa ${String.format(Locale.US, "%.2f", appliedRate)})"
-                            },
+                            text = "$conversionText (Tasa ${ExactCurrencyMath.formatRateVe(appliedRate)})",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = accent
+                            color = previewAccent
                         )
                     }
                 }
@@ -369,7 +368,7 @@ fun EditTransactionSheet(
                                 tx,
                                 title.trim(),
                                 parsedAmount,
-                                if (isVes) "VES" else "USD",
+                                selectedCurrency,
                                 selectedKind,
                                 effectiveCategory,
                                 isAnt,

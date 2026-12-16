@@ -42,6 +42,8 @@ class RoomFinanceRepository(
                 primaryCurrency = localProfile.preferredPrimaryCurrency,
                 secondaryCurrency = "VES",
                 exchangeRate = localProfile.initialExchangeRate,
+                usdRate = if (localProfile.lastKnownUsdRate > 0.0) localProfile.lastKnownUsdRate else localProfile.initialExchangeRate,
+                usdtRate = if (localProfile.lastKnownUsdtRate > 0.0) localProfile.lastKnownUsdtRate else localProfile.initialExchangeRate,
                 lastRateDate = todayIso(),
                 dailyLimitPrimary = localProfile.initialDailyLimit
             )
@@ -90,14 +92,19 @@ class RoomFinanceRepository(
         val today = todayIso()
         val initialRate = ExactCurrencyMath.roundRate(localProfile.initialExchangeRate)
         val isFirstSeed = dao.getSettingsOnce(userId) == null
+        val preferredCurr = localProfile.preferredPrimaryCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
+        val seedUsdRate = if (localProfile.lastKnownUsdRate > 0.0) ExactCurrencyMath.roundRate(localProfile.lastKnownUsdRate) else initialRate
+        val seedUsdtRate = if (localProfile.lastKnownUsdtRate > 0.0) ExactCurrencyMath.roundRate(localProfile.lastKnownUsdtRate) else initialRate
         if (isFirstSeed) {
             dao.upsertSettings(
                 UserSettingsEntity(
                     userId = userId,
                     id = "preferences",
-                    primaryCurrency = localProfile.preferredPrimaryCurrency.ifBlank { "USD" },
+                    primaryCurrency = preferredCurr,
                     secondaryCurrency = "VES",
                     exchangeRate = initialRate,
+                    usdRate = seedUsdRate,
+                    usdtRate = seedUsdtRate,
                     lastRateDate = today,
                     dailyLimitPrimary = localProfile.initialDailyLimit.coerceAtLeast(1.0),
                     darkTheme = true,
@@ -162,18 +169,35 @@ class RoomFinanceRepository(
         dailyLimitPrimary: Double,
         darkTheme: Boolean,
         streakDays: Long,
-        lastStreakDate: String
+        lastStreakDate: String,
+        usdRate: Double,
+        usdtRate: Double
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
         val existing = dao.getSettingsOnce(userId)
+        val cleanCurr = primaryCurrency.trim().uppercase().let { if (it == "USDT") "USDT" else "USD" }
         val safeRate = ExactCurrencyMath.roundRate(exchangeRate)
+        val resolvedUsdRate = when {
+            usdRate > 0.0 -> ExactCurrencyMath.roundRate(usdRate)
+            cleanCurr == "USD" -> safeRate
+            (existing?.usdRate ?: 0.0) > 0.0 -> existing!!.usdRate
+            else -> safeRate
+        }
+        val resolvedUsdtRate = when {
+            usdtRate > 0.0 -> ExactCurrencyMath.roundRate(usdtRate)
+            cleanCurr == "USDT" -> safeRate
+            (existing?.usdtRate ?: 0.0) > 0.0 -> existing!!.usdtRate
+            else -> safeRate
+        }
         dao.upsertSettings(
             UserSettingsEntity(
                 userId = userId,
                 id = "preferences",
-                primaryCurrency = primaryCurrency.trim().take(6).ifBlank { "USD" },
+                primaryCurrency = cleanCurr,
                 secondaryCurrency = secondaryCurrency.trim().take(6).ifBlank { "VES" },
                 exchangeRate = safeRate,
+                usdRate = resolvedUsdRate,
+                usdtRate = resolvedUsdtRate,
                 lastRateDate = lastRateDate.take(20).ifBlank { todayIso() },
                 dailyLimitPrimary = dailyLimitPrimary.coerceIn(0.0, 10000000.0),
                 darkTheme = darkTheme,

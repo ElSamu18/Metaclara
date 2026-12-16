@@ -63,12 +63,14 @@ import com.example.data.model.UserSettings
 import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
+import com.example.ui.components.ThreeCurrencySelector
 import com.example.ui.components.bringIntoViewOnFocus
 import com.example.ui.components.formatCurrency
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.SkyInfo
+import com.example.ui.theme.UsdtTeal
 import com.example.util.ExactCurrencyMath
 import java.util.Locale
 
@@ -95,20 +97,25 @@ fun ContributeGoalSheet(
     val ext = LocalExtendedColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val rate = settings.exchangeRate.coerceAtLeast(1.0)
-    val safeAvailableUsd = ExactCurrencyMath.roundMoney(availableTodayPrimary.coerceAtLeast(0.0))
-    val safeAvailableBs = ExactCurrencyMath.convertUsdToBs(safeAvailableUsd, rate)
-
-    var useBs by rememberSaveable(goal.id) { mutableStateOf(false) }
+    val goalCurrency = goal.effectiveCurrency
+    var selectedCurrency by rememberSaveable(goal.id) { mutableStateOf(goalCurrency) }
     var amountText by rememberSaveable(goal.id) { mutableStateOf("") }
     var fromAvailable by rememberSaveable(goal.id) { mutableStateOf(true) }
     var conceptNote by rememberSaveable(goal.id) { mutableStateOf("Binance / Ahorro") }
 
+    val rate = settings.rateForCurrency(
+        if (selectedCurrency == "VES") goalCurrency else selectedCurrency
+    ).coerceAtLeast(1.0)
+    val safeAvailableUsd = ExactCurrencyMath.roundMoney(availableTodayPrimary.coerceAtLeast(0.0))
+    val safeAvailableBs = ExactCurrencyMath.convertUsdToBs(safeAvailableUsd, rate)
+
     val parsedAmount = parseContributeDecimal(amountText) ?: 0.0
-    val monedaInput = if (useBs) "VES" else "USD"
+    val isVes = selectedCurrency == "VES"
+    val isUsdt = selectedCurrency == "USDT"
+    val unitLabel = ExactCurrencyMath.normalizeCurrencyLabel(selectedCurrency)
     val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
         rawAmount = parsedAmount,
-        monedaDetectada = monedaInput,
+        monedaDetectada = selectedCurrency,
         tasaDelDia = rate
     )
 
@@ -190,7 +197,7 @@ fun ContributeGoalSheet(
                             color = ext.textSecondary
                         )
                         Text(
-                            text = "${formatCurrency(goal.savedPrimary, settings.primaryCurrency)} de ${formatCurrency(goal.targetPrimary, settings.primaryCurrency)}",
+                            text = "${formatCurrency(goal.savedPrimary, goalCurrency)} de ${formatCurrency(goal.targetPrimary, goalCurrency)}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -199,7 +206,7 @@ fun ContributeGoalSheet(
                     if (fromAvailable && safeAvailableUsd > 0.0) {
                         TextButton(
                             onClick = {
-                                val maxVal = if (useBs) safeAvailableBs else safeAvailableUsd
+                                val maxVal = if (isVes) safeAvailableBs else safeAvailableUsd
                                 amountText = String.format(Locale.US, "%.2f", maxVal)
                             },
                             modifier = Modifier.testTag("contribute_goal_max_available_button")
@@ -210,76 +217,65 @@ fun ContributeGoalSheet(
                 }
             }
 
-            // Amount + [ USD | Bs. ] toggle
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it },
+                label = { Text("Monto a abonar ($unitLabel)") },
+                placeholder = { Text("Ej. 25.00") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = if (fromAvailable) ImeAction.Done else ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                ),
+                isError = fromAvailable && parsedAmount > 0.0 && insufficientAvailable,
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewOnFocus()
+                    .testTag("contribute_goal_amount_input")
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text("Monto a abonar (${if (useBs) "Bs." else settings.primaryCurrency})") },
-                    placeholder = { Text("Ej. 25.00") },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = if (fromAvailable) ImeAction.Done else ImeAction.Next
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
-                        onDone = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        }
-                    ),
-                    isError = fromAvailable && parsedAmount > 0.0 && insufficientAvailable,
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .bringIntoViewOnFocus()
-                        .testTag("contribute_goal_amount_input")
+                Text(
+                    text = "Moneda",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ext.textSecondary
                 )
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = ext.surfaceElevated,
-                    border = BorderStroke(1.dp, ext.cardBorder),
-                    modifier = Modifier.testTag("contribute_goal_currency_toggle")
-                ) {
-                    Row(modifier = Modifier.padding(3.dp)) {
-                        listOf(false to settings.primaryCurrency, true to "Bs.").forEach { (bsFlag, label) ->
-                            val selected = useBs == bsFlag
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(if (selected) EmeraldPrimary else Color.Transparent)
-                                    .clickable {
-                                        if (useBs != bsFlag) {
-                                            useBs = bsFlag
-                                            if (parsedAmount > 0.0) {
-                                                val converted = if (bsFlag) calc.montoBs else calc.montoUsd
-                                                amountText = String.format(Locale.US, "%.2f", converted)
-                                            }
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                                    .testTag(if (bsFlag) "contribute_currency_ves" else "contribute_currency_usd"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else ext.textSecondary
-                                )
+                ThreeCurrencySelector(
+                    selectedCurrency = selectedCurrency,
+                    accentColor = EmeraldPrimary,
+                    onSelect = { newCode ->
+                        if (selectedCurrency != newCode) {
+                            if (parsedAmount > 0.0) {
+                                val newRate = settings.rateForCurrency(
+                                    if (newCode == "VES") goalCurrency else newCode
+                                ).coerceAtLeast(1.0)
+                                val converted = if (newCode == "VES") {
+                                    ExactCurrencyMath.convertUsdToBs(calc.montoUsd, newRate)
+                                } else {
+                                    calc.montoUsd
+                                }
+                                amountText = String.format(Locale.US, "%.2f", converted)
                             }
+                            selectedCurrency = newCode
                         }
-                    }
-                }
+                    },
+                    testTagPrefix = "contribute_currency"
+                )
             }
 
             if (parsedAmount > 0.0) {
+                val previewAccent = if (isUsdt) UsdtTeal else EmeraldPrimary
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = ext.surfaceElevated,
@@ -293,16 +289,17 @@ fun ContributeGoalSheet(
                         Icon(
                             imageVector = Icons.Rounded.SwapHoriz,
                             contentDescription = null,
-                            tint = EmeraldPrimary,
+                            tint = previewAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
+                        val conversionText = when {
+                            isVes -> "${ExactCurrencyMath.formatBsVe(calc.montoBs)} → ${ExactCurrencyMath.formatUnit(calc.montoUsd, goalCurrency)}"
+                            isUsdt -> "${ExactCurrencyMath.formatUsdt(calc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(calc.montoBs)}"
+                            else -> "${ExactCurrencyMath.formatUsd(calc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(calc.montoBs)}"
+                        }
                         Text(
-                            text = if (useBs) {
-                                "${ExactCurrencyMath.formatBsVe(calc.montoBs)} → ${ExactCurrencyMath.formatUsd(calc.montoUsd)} (Tasa ${ExactCurrencyMath.formatRateVe(rate)} Bs.)"
-                            } else {
-                                "${ExactCurrencyMath.formatUsd(calc.montoUsd)} → ${ExactCurrencyMath.formatBsVe(calc.montoBs)} (Tasa ${ExactCurrencyMath.formatRateVe(rate)} Bs.)"
-                            },
+                            text = "$conversionText (Tasa ${ExactCurrencyMath.formatRateVe(rate)} Bs.)",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -445,7 +442,7 @@ fun ContributeGoalSheet(
                         if (canConfirm) {
                             onConfirmContribute(
                                 parsedAmount,
-                                monedaInput,
+                                selectedCurrency,
                                 fromAvailable,
                                 conceptNote
                             )

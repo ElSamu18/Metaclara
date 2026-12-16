@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.ui.components.AnimatedEmeraldProgressBar
+import com.example.ui.components.UsdtBadgeChip
 import com.example.ui.components.formatCurrency
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
@@ -72,6 +73,7 @@ import com.example.ui.theme.EmeraldDark
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.SkyInfo
+import com.example.ui.theme.UsdtTeal
 import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.util.ExactCurrencyMath
 import java.text.SimpleDateFormat
@@ -125,7 +127,7 @@ fun HomeScreen(
         state.transactions.take(3)
     }
 
-    val secondaryEquivalent = ExactCurrencyMath.convertUsdToBs(state.availableTodayPrimary, settings.exchangeRate)
+    val walletBreakdown = state.walletBreakdown
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -138,7 +140,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Hero Card: Disponible hoy (USD + Bs.) + Primary Goal progress bar inside
+            // 1. Hero Card: Disponible hoy (USD vs USDT + Bs.) + Primary Goal progress bar inside
             item {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -157,17 +159,51 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
-                            text = formatCurrency(state.availableTodayPrimary, settings.primaryCurrency),
+                            text = formatCurrency(state.availableTodayPrimary, "USD"),
                             style = MaterialTheme.typography.displayLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
 
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("home_wallet_breakdown_row")
+                        ) {
+                            Surface(
+                                color = ext.emeraldSoft,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = "USD: ${formatCurrency(walletBreakdown.usdAmount, "USD")}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmeraldPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                color = UsdtTeal.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = "USDT: ${String.format(Locale.US, "%,.2f", walletBreakdown.usdtAmount)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = UsdtTeal,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
-                            text = "≈ ${ExactCurrencyMath.formatBsVe(secondaryEquivalent)}",
+                            text = "≈ ${ExactCurrencyMath.formatBsVe(walletBreakdown.totalBsEquivalent)}",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = ext.textSecondary
+                            color = ext.textSecondary,
+                            modifier = Modifier.testTag("home_total_bs_equivalent")
                         )
 
                         val goal = state.primaryGoal
@@ -187,14 +223,23 @@ fun HomeScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "Meta: ${goal.title}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier.weight(1f)
-                                    )
+                                    ) {
+                                        Text(
+                                            text = "Meta: ${goal.title}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (goal.effectiveCurrency == "USDT") {
+                                            UsdtBadgeChip()
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "${goal.progressPercent}%",
@@ -205,7 +250,7 @@ fun HomeScreen(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "${formatCurrency(goal.savedPrimary, settings.primaryCurrency)} / ${formatCurrency(goal.targetPrimary, settings.primaryCurrency)}",
+                                    text = "${formatCurrency(goal.savedPrimary, goal.effectiveCurrency)} / ${formatCurrency(goal.targetPrimary, goal.effectiveCurrency)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ext.textSecondary
                                 )
@@ -566,6 +611,7 @@ fun TransactionRowCard(
 
             Spacer(modifier = Modifier.width(10.dp))
 
+            val isUsdtTx = tx.originalCurrency.equals("USDT", ignoreCase = true)
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -576,6 +622,10 @@ fun TransactionRowCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isUsdtTx) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        UsdtBadgeChip()
+                    }
                     if (isTransfer) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
@@ -617,8 +667,13 @@ fun TransactionRowCard(
             Spacer(modifier = Modifier.width(6.dp))
 
             Column(horizontalAlignment = Alignment.End) {
+                val formattedAmount = if (isUsdtTx) {
+                    ExactCurrencyMath.formatUsdt(tx.frozenUsd)
+                } else {
+                    formatCurrency(tx.frozenUsd, "USD")
+                }
                 Text(
-                    text = "$sign${formatCurrency(tx.frozenUsd, primaryCurrency)}",
+                    text = "$sign$formattedAmount",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = amountColor

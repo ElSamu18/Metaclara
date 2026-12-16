@@ -78,7 +78,15 @@ data class RateSyncUiState(
     val origin: RateOrigin = RateOrigin.MANUAL,
     val lastUpdatedAtMillis: Long = 0L,
     val lastKnownUsdRate: Double = 0.0,
-    val lastKnownUsdtRate: Double = 0.0
+    val lastKnownUsdtRate: Double = 0.0,
+    val manualUsdPinned: Boolean = false,
+    val manualUsdtPinned: Boolean = false
+)
+
+data class WalletCurrencyBreakdown(
+    val usdAmount: Double = 0.0,
+    val usdtAmount: Double = 0.0,
+    val totalBsEquivalent: Double = 0.0
 )
 
 data class MetaClaraDashboardState(
@@ -94,6 +102,38 @@ data class MetaClaraDashboardState(
             pockets.filter { it.kindEnum != PocketKind.RECEIVABLE }.map { it.balancePrimary }
         )
 
+    val walletBreakdown: WalletCurrencyBreakdown
+        get() {
+            val totalAvailable = availableTodayPrimary.coerceAtLeast(0.0)
+            var rawUsdtNet = 0.0
+            transactions.forEach { tx ->
+                if (!tx.originalCurrency.equals("USDT", ignoreCase = true)) return@forEach
+                if (tx.pocketId.startsWith("goal_income_") || tx.pocketId.startsWith("goal_direct_")) {
+                    return@forEach
+                }
+                val signed = when {
+                    tx.kindEnum == TxKind.INCOME ||
+                        tx.kindEnum == TxKind.REPAYMENT ||
+                        tx.pocketId.startsWith("transfer_from_goal_") -> tx.frozenUsd
+                    tx.kindEnum == TxKind.EXPENSE ||
+                        tx.pocketId.startsWith("transfer_to_goal_") -> -tx.frozenUsd
+                    else -> 0.0
+                }
+                rawUsdtNet += signed
+            }
+            val usdtPart = ExactCurrencyMath.roundMoney(rawUsdtNet.coerceIn(0.0, totalAvailable))
+            val usdPart = ExactCurrencyMath.subtract(totalAvailable, usdtPart).coerceAtLeast(0.0)
+            val totalBs = ExactCurrencyMath.roundMoney(
+                ExactCurrencyMath.convertUsdToBs(usdPart, settings.effectiveUsdRate) +
+                    ExactCurrencyMath.convertUsdToBs(usdtPart, settings.effectiveUsdtRate)
+            )
+            return WalletCurrencyBreakdown(
+                usdAmount = usdPart,
+                usdtAmount = usdtPart,
+                totalBsEquivalent = totalBs
+            )
+        }
+
     val primaryGoal: Goal?
         get() = goals.firstOrNull { it.primaryGoal } ?: goals.firstOrNull()
 
@@ -105,6 +145,36 @@ data class MetaClaraDashboardState(
             .maxByOrNull { it.dateIso }
             ?.rate
         return ExactCurrencyMath.roundRate(prior ?: settings.exchangeRate)
+    }
+
+    fun resolveRateForCurrencyAndDate(
+        currency: String,
+        dateIso: String,
+        todayIso: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
+        vesFallbackCurrency: String = settings.primaryCurrency
+    ): Double {
+        val upper = currency.trim().uppercase()
+        val liveCurrencyRate = when (upper) {
+            "USDT", "TETHER" -> settings.effectiveUsdtRate
+            "USD" -> settings.effectiveUsdRate
+            else -> settings.rateForCurrency(vesFallbackCurrency)
+        }
+        if (dateIso.isBlank() || dateIso == todayIso) {
+            return ExactCurrencyMath.roundRate(liveCurrencyRate)
+        }
+        if ((upper == "USDT" || upper == "TETHER") &&
+            settings.effectiveUsdtRate > 0.0 &&
+            settings.effectiveUsdtRate != settings.effectiveUsdRate
+        ) {
+            return ExactCurrencyMath.roundRate(settings.effectiveUsdtRate)
+        }
+        val exact = rateHistory.firstOrNull { it.dateIso == dateIso && it.rate > 0.0 }?.rate
+        if (exact != null) return ExactCurrencyMath.roundRate(exact)
+        val prior = rateHistory
+            .filter { it.dateIso <= dateIso && it.rate > 0.0 }
+            .maxByOrNull { it.dateIso }
+            ?.rate
+        return ExactCurrencyMath.roundRate(prior ?: liveCurrencyRate)
     }
 }
 
@@ -179,7 +249,9 @@ class MetaClaraViewModel(
                     origin = cachedProfile.rateOriginEnum,
                     lastUpdatedAtMillis = cachedProfile.lastRateUpdatedAt,
                     lastKnownUsdRate = cachedProfile.lastKnownUsdRate,
-                    lastKnownUsdtRate = cachedProfile.lastKnownUsdtRate
+                    lastKnownUsdtRate = cachedProfile.lastKnownUsdtRate,
+                    manualUsdPinned = cachedProfile.manualUsdPinned,
+                    manualUsdtPinned = cachedProfile.manualUsdtPinned
                 )
             }
             val currentSettings = runCatching { repository.observeSettings(currentUserId).first() }.getOrNull()
@@ -187,7 +259,8 @@ class MetaClaraViewModel(
             fetchExchangeRates(
                 targetCurrency = currency,
                 showPillOnSuccess = false,
-                showOfflineFeedback = false
+                showOfflineFeedback = false,
+                respectManualPins = true
             )
         }
     }
@@ -249,23 +322,74 @@ class MetaClaraViewModel(
         fetchExchangeRates(
             targetCurrency = currency,
             showPillOnSuccess = true,
-            showOfflineFeedback = true
+            showOfflineFeedback = true,
+            respectManualPins = true
+        )
+    }
+
+    fun refreshAutoRatesFromNetwork() {
+        soundPlayer.playTap()
+        val currency = currentSnapshot().settings.primaryCurrency.ifBlank { "USD" }
+        fetchExchangeRates(
+            targetCurrency = currency,
+            showPillOnSuccess = true,
+            showOfflineFeedback = true,
+            respectManualPins = false
         )
     }
 
     fun switchPrimaryCurrency(newCurrency: String) {
         val cleanCurr = newCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
-        fetchExchangeRates(
-            targetCurrency = cleanCurr,
-            showPillOnSuccess = true,
-            showOfflineFeedback = true
-        )
+        val current = currentSnapshot().settings
+        val syncState = _rateSyncState.value
+        val targetRate = when (cleanCurr) {
+            "USDT" -> listOf(
+                syncState.lastKnownUsdtRate,
+                current.usdtRate,
+                current.exchangeRate
+            ).firstOrNull { it > 0.0 } ?: current.exchangeRate
+            else -> listOf(
+                syncState.lastKnownUsdRate,
+                current.usdRate,
+                current.exchangeRate
+            ).firstOrNull { it > 0.0 } ?: current.exchangeRate
+        }.let { ExactCurrencyMath.roundRate(it) }
+
+        soundPlayer.playTap()
+        viewModelScope.launch {
+            val today = todayIso()
+            repository.updateSettings(
+                userId = currentUserId,
+                primaryCurrency = cleanCurr,
+                secondaryCurrency = current.secondaryCurrency.ifBlank { "VES" },
+                exchangeRate = targetRate,
+                lastRateDate = current.lastRateDate.ifBlank { today },
+                dailyLimitPrimary = current.dailyLimitPrimary,
+                darkTheme = current.darkTheme,
+                streakDays = current.streakDays,
+                lastStreakDate = current.lastStreakDate,
+                usdRate = current.effectiveUsdRate,
+                usdtRate = current.effectiveUsdtRate
+            )
+            profileStore?.saveLastKnownRate(
+                activeRate = targetRate,
+                primaryCurrency = cleanCurr,
+                origin = syncState.origin,
+                officialRate = current.effectiveUsdRate,
+                parallelRate = current.effectiveUsdtRate
+            )
+            showToast(
+                "Referencia $cleanCurr: ${ExactCurrencyMath.formatRateVe(targetRate)} Bs.",
+                ToastKind.SUCCESS
+            )
+        }
     }
 
     fun fetchExchangeRates(
         targetCurrency: String? = null,
         showPillOnSuccess: Boolean = false,
-        showOfflineFeedback: Boolean = false
+        showOfflineFeedback: Boolean = false,
+        respectManualPins: Boolean = true
     ) {
         val cleanCurr = (targetCurrency ?: currentSnapshot().settings.primaryCurrency)
             .uppercase()
@@ -275,84 +399,125 @@ class MetaClaraViewModel(
             _rateSyncState.value = _rateSyncState.value.copy(isRefreshing = true)
             val current = runCatching { repository.observeSettings(currentUserId).first() }
                 .getOrNull() ?: currentSnapshot().settings
+            val cached = runCatching { profileStore?.profileFlow?.first() }.getOrNull()
             val today = todayIso()
+
+            val usdPinned = respectManualPins && (cached?.manualUsdPinned ?: _rateSyncState.value.manualUsdPinned)
+            val usdtPinned = respectManualPins && (cached?.manualUsdtPinned ?: _rateSyncState.value.manualUsdtPinned)
+
+            val savedUsd = listOf(
+                cached?.lastKnownUsdRate ?: 0.0,
+                current.usdRate,
+                if (current.primaryCurrency == "USD") current.exchangeRate else 0.0,
+                current.exchangeRate
+            ).firstOrNull { it > 0.0 }?.let { ExactCurrencyMath.roundRate(it) } ?: current.exchangeRate
+
+            val savedUsdt = listOf(
+                cached?.lastKnownUsdtRate ?: 0.0,
+                current.usdtRate,
+                if (current.primaryCurrency == "USDT") current.exchangeRate else 0.0,
+                current.exchangeRate
+            ).firstOrNull { it > 0.0 }?.let { ExactCurrencyMath.roundRate(it) } ?: current.exchangeRate
 
             when (val result = exchangeRateService.fetchExchangeRates(cleanCurr)) {
                 is FetchRatesResult.Success -> {
-                    val safeRate = ExactCurrencyMath.roundRate(result.appliedRate)
+                    val resolvedUsdRate = if (usdPinned) {
+                        savedUsd
+                    } else {
+                        (result.officialBcvRate ?: savedUsd).let { ExactCurrencyMath.roundRate(it) }
+                    }
+                    val resolvedUsdtRate = if (usdtPinned) {
+                        savedUsdt
+                    } else {
+                        (result.parallelUsdtRate ?: savedUsdt).let { ExactCurrencyMath.roundRate(it) }
+                    }
+                    val activeRate = if (cleanCurr == "USDT") resolvedUsdtRate else resolvedUsdRate
+                    val effectiveOrigin = when {
+                        (cleanCurr == "USD" && usdPinned) || (cleanCurr == "USDT" && usdtPinned) -> RateOrigin.MANUAL
+                        cleanCurr == "USDT" && result.parallelUsdtRate != null -> RateOrigin.AUTO_USDT
+                        else -> result.origin
+                    }
+
                     repository.updateSettings(
                         userId = currentUserId,
                         primaryCurrency = cleanCurr,
                         secondaryCurrency = current.secondaryCurrency.ifBlank { "VES" },
-                        exchangeRate = safeRate,
+                        exchangeRate = activeRate,
                         lastRateDate = today,
                         dailyLimitPrimary = current.dailyLimitPrimary,
                         darkTheme = current.darkTheme,
                         streakDays = current.streakDays,
-                        lastStreakDate = current.lastStreakDate
+                        lastStreakDate = current.lastStreakDate,
+                        usdRate = resolvedUsdRate,
+                        usdtRate = resolvedUsdtRate
                     ).onSuccess {
-                        // Record today's rate for new movements; past transactions keep their frozen amounts intact
-                        repository.recordDailyRate(currentUserId, today, safeRate)
+                        repository.recordDailyRate(currentUserId, today, activeRate)
                     }
 
                     profileStore?.saveLastKnownRate(
-                        activeRate = safeRate,
+                        activeRate = activeRate,
                         primaryCurrency = cleanCurr,
-                        origin = result.origin,
-                        officialRate = result.officialBcvRate,
-                        parallelRate = result.parallelUsdtRate,
+                        origin = effectiveOrigin,
+                        officialRate = resolvedUsdRate,
+                        parallelRate = resolvedUsdtRate,
+                        manualUsdPinned = if (!respectManualPins) false else null,
+                        manualUsdtPinned = if (!respectManualPins) false else null,
                         updatedAtMillis = result.fetchedAtMillis
                     )
 
-                    val prevState = _rateSyncState.value
                     _rateSyncState.value = RateSyncUiState(
                         isRefreshing = false,
-                        origin = result.origin,
+                        origin = effectiveOrigin,
                         lastUpdatedAtMillis = result.fetchedAtMillis,
-                        lastKnownUsdRate = result.officialBcvRate ?: prevState.lastKnownUsdRate,
-                        lastKnownUsdtRate = result.parallelUsdtRate ?: prevState.lastKnownUsdtRate
+                        lastKnownUsdRate = resolvedUsdRate,
+                        lastKnownUsdtRate = resolvedUsdtRate,
+                        manualUsdPinned = if (!respectManualPins) false else usdPinned,
+                        manualUsdtPinned = if (!respectManualPins) false else usdtPinned
                     )
 
                     if (showPillOnSuccess) {
-                        showToast(
-                            "Tasa al día: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs.",
-                            ToastKind.SUCCESS
-                        )
+                        val toastText = if (usdPinned || usdtPinned) {
+                            "Tasa al día: ${ExactCurrencyMath.formatRateVe(activeRate)} Bs. (manual fija)"
+                        } else {
+                            "Tasa al día: ${ExactCurrencyMath.formatRateVe(activeRate)} Bs."
+                        }
+                        showToast(toastText, ToastKind.SUCCESS)
                     }
                 }
 
                 is FetchRatesResult.Offline -> {
-                    val cached = runCatching { profileStore?.profileFlow?.first() }.getOrNull()
-                    val fallbackRate = when {
-                        cleanCurr == "USDT" && (cached?.lastKnownUsdtRate ?: 0.0) > 0.0 -> cached!!.lastKnownUsdtRate
-                        cleanCurr == "USD" && (cached?.lastKnownUsdRate ?: 0.0) > 0.0 -> cached!!.lastKnownUsdRate
-                        (cached?.lastKnownRate ?: 0.0) > 0.0 -> cached!!.lastKnownRate
-                        else -> current.exchangeRate
-                    }.let { ExactCurrencyMath.roundRate(it) }
-
-                    if (current.primaryCurrency != cleanCurr || abs(current.exchangeRate - fallbackRate) > 0.001) {
+                    val activeRate = if (cleanCurr == "USDT") savedUsdt else savedUsd
+                    if (current.primaryCurrency != cleanCurr ||
+                        abs(current.exchangeRate - activeRate) > 0.001 ||
+                        abs(current.usdRate - savedUsd) > 0.001 ||
+                        abs(current.usdtRate - savedUsdt) > 0.001
+                    ) {
                         repository.updateSettings(
                             userId = currentUserId,
                             primaryCurrency = cleanCurr,
                             secondaryCurrency = current.secondaryCurrency.ifBlank { "VES" },
-                            exchangeRate = fallbackRate,
+                            exchangeRate = activeRate,
                             lastRateDate = current.lastRateDate.ifBlank { today },
                             dailyLimitPrimary = current.dailyLimitPrimary,
                             darkTheme = current.darkTheme,
                             streakDays = current.streakDays,
-                            lastStreakDate = current.lastStreakDate
+                            lastStreakDate = current.lastStreakDate,
+                            usdRate = savedUsd,
+                            usdtRate = savedUsdt
                         )
                     }
 
                     _rateSyncState.value = _rateSyncState.value.copy(
                         isRefreshing = false,
                         origin = RateOrigin.OFFLINE,
-                        lastUpdatedAtMillis = cached?.lastRateUpdatedAt ?: _rateSyncState.value.lastUpdatedAtMillis
+                        lastUpdatedAtMillis = cached?.lastRateUpdatedAt ?: _rateSyncState.value.lastUpdatedAtMillis,
+                        lastKnownUsdRate = savedUsd,
+                        lastKnownUsdtRate = savedUsdt
                     )
 
                     if (showOfflineFeedback) {
                         showToast(
-                            "Sin conexión · ${ExactCurrencyMath.formatRateVe(fallbackRate)} Bs.",
+                            "Sin conexión · ${ExactCurrencyMath.formatRateVe(activeRate)} Bs.",
                             ToastKind.WARNING
                         )
                     }
@@ -365,56 +530,71 @@ class MetaClaraViewModel(
         primaryCurrency: String,
         secondaryCurrency: String,
         exchangeRate: Double,
-        dailyLimitPrimary: Double
+        dailyLimitPrimary: Double,
+        manualUsdRate: Double? = null,
+        manualUsdtRate: Double? = null
     ) {
         val current = currentSnapshot().settings
         val cleanCurr = primaryCurrency.uppercase().let { if (it == "USDT") "USDT" else "USD" }
         val cleanSec = secondaryCurrency.uppercase().ifBlank { "VES" }
         val cleanLimit = ExactCurrencyMath.roundMoney(dailyLimitPrimary.coerceAtLeast(1.0))
         val today = todayIso()
-        val safeRate = ExactCurrencyMath.roundRate(exchangeRate)
-        val currencyChangedWithoutManualRate = cleanCurr != current.primaryCurrency &&
-            abs(safeRate - ExactCurrencyMath.roundRate(current.exchangeRate)) < 0.01
+
+        val prevUsd = ExactCurrencyMath.roundRate(current.effectiveUsdRate)
+        val prevUsdt = ExactCurrencyMath.roundRate(current.effectiveUsdtRate)
+        val resolvedUsd = ExactCurrencyMath.roundRate(
+            manualUsdRate?.takeIf { it > 0.0 }
+                ?: if (cleanCurr == "USD" && exchangeRate > 0.0) exchangeRate else prevUsd
+        )
+        val resolvedUsdt = ExactCurrencyMath.roundRate(
+            manualUsdtRate?.takeIf { it > 0.0 }
+                ?: if (cleanCurr == "USDT" && exchangeRate > 0.0) exchangeRate else prevUsdt
+        )
+        val activeRate = if (cleanCurr == "USDT") resolvedUsdt else resolvedUsd
+        val usdChanged = abs(resolvedUsd - prevUsd) > 0.009
+        val usdtChanged = abs(resolvedUsdt - prevUsdt) > 0.009
+        val nextUsdPinned = usdChanged || _rateSyncState.value.manualUsdPinned
+        val nextUsdtPinned = usdtChanged || _rateSyncState.value.manualUsdtPinned
 
         viewModelScope.launch {
             repository.updateSettings(
                 userId = currentUserId,
                 primaryCurrency = cleanCurr,
                 secondaryCurrency = cleanSec,
-                exchangeRate = safeRate,
+                exchangeRate = activeRate,
                 lastRateDate = today,
                 dailyLimitPrimary = cleanLimit,
                 darkTheme = current.darkTheme,
                 streakDays = current.streakDays,
-                lastStreakDate = current.lastStreakDate
+                lastStreakDate = current.lastStreakDate,
+                usdRate = resolvedUsd,
+                usdtRate = resolvedUsdt
             ).onSuccess {
-                if (currencyChangedWithoutManualRate) {
-                    fetchExchangeRates(
-                        targetCurrency = cleanCurr,
-                        showPillOnSuccess = true,
-                        showOfflineFeedback = true
-                    )
-                } else {
-                    val now = System.currentTimeMillis()
-                    repository.recordDailyRate(currentUserId, today, safeRate)
-                    profileStore?.saveLastKnownRate(
-                        activeRate = safeRate,
-                        primaryCurrency = cleanCurr,
-                        origin = RateOrigin.MANUAL,
-                        updatedAtMillis = now
-                    )
-                    _rateSyncState.value = _rateSyncState.value.copy(
-                        isRefreshing = false,
-                        origin = RateOrigin.MANUAL,
-                        lastUpdatedAtMillis = now,
-                        lastKnownUsdRate = if (cleanCurr == "USD") safeRate else _rateSyncState.value.lastKnownUsdRate,
-                        lastKnownUsdtRate = if (cleanCurr == "USDT") safeRate else _rateSyncState.value.lastKnownUsdtRate
-                    )
-                    showToast(
-                        "Tasa manual: ${ExactCurrencyMath.formatRateVe(safeRate)} Bs./$cleanCurr",
-                        ToastKind.SUCCESS
-                    )
-                }
+                val now = System.currentTimeMillis()
+                repository.recordDailyRate(currentUserId, today, activeRate)
+                profileStore?.saveLastKnownRate(
+                    activeRate = activeRate,
+                    primaryCurrency = cleanCurr,
+                    origin = if (nextUsdPinned || nextUsdtPinned) RateOrigin.MANUAL else _rateSyncState.value.origin,
+                    officialRate = resolvedUsd,
+                    parallelRate = resolvedUsdt,
+                    manualUsdPinned = nextUsdPinned,
+                    manualUsdtPinned = nextUsdtPinned,
+                    updatedAtMillis = now
+                )
+                _rateSyncState.value = _rateSyncState.value.copy(
+                    isRefreshing = false,
+                    origin = if (nextUsdPinned || nextUsdtPinned) RateOrigin.MANUAL else _rateSyncState.value.origin,
+                    lastUpdatedAtMillis = now,
+                    lastKnownUsdRate = resolvedUsd,
+                    lastKnownUsdtRate = resolvedUsdt,
+                    manualUsdPinned = nextUsdPinned,
+                    manualUsdtPinned = nextUsdtPinned
+                )
+                showToast(
+                    "Tasas guardadas · $cleanCurr ${ExactCurrencyMath.formatRateVe(activeRate)} Bs.",
+                    ToastKind.SUCCESS
+                )
             }.onFailure { err ->
                 showToast(err.localizedMessage ?: "Error al guardar configuración", ToastKind.ERROR)
             }
@@ -580,7 +760,7 @@ class MetaClaraViewModel(
             var anyFailure: String? = null
             editedItems.forEach { item ->
                 if (item.isAntExpense && item.kind == TxKind.EXPENSE) anyAnt = true
-                val appliedRate = snap.resolveRateForDate(item.dateIso)
+                val appliedRate = snap.resolveRateForCurrencyAndDate(item.monedaDetectada, item.dateIso, todayIso())
                 val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
                     rawAmount = item.amount.coerceAtLeast(0.01),
                     monedaDetectada = item.monedaDetectada,
@@ -588,6 +768,11 @@ class MetaClaraViewModel(
                 )
                 val frozenUsd = calc.montoUsd.coerceAtLeast(0.01)
                 val frozenBs = calc.montoBs
+                val storedOrigCurrency = when (calc.monedaDetectada) {
+                    "VES" -> snap.settings.secondaryCurrency.ifBlank { "VES" }
+                    "USDT" -> "USDT"
+                    else -> "USD"
+                }
                 val tx = TransactionItem(
                     userId = currentUserId,
                     title = item.title,
@@ -597,7 +782,7 @@ class MetaClaraViewModel(
                     montoBs = frozenBs,
                     tasaAplicada = calc.tasaAplicada,
                     originalAmount = ExactCurrencyMath.roundMoney(item.amount),
-                    originalCurrency = if (calc.monedaDetectada == "VES") snap.settings.secondaryCurrency else item.currency,
+                    originalCurrency = storedOrigCurrency,
                     exchangeRateUsed = calc.tasaAplicada,
                     category = item.category,
                     pocketId = "",
@@ -654,14 +839,20 @@ class MetaClaraViewModel(
     ) {
         val snap = currentSnapshot()
         val effectiveDate = dateIso.ifBlank { todayIso() }
-        val appliedRate = snap.resolveRateForDate(effectiveDate)
-        val (frozenUsd, frozenBs, safeRate) = ExactCurrencyMath.freezeAmounts(
-            originalAmount = amount.coerceAtLeast(0.01),
-            originalCurrency = currency,
-            primaryCurrency = snap.settings.primaryCurrency,
-            secondaryCurrency = snap.settings.secondaryCurrency,
-            rateForDate = appliedRate
+        val appliedRate = snap.resolveRateForCurrencyAndDate(currency, effectiveDate, todayIso())
+        val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
+            rawAmount = amount.coerceAtLeast(0.01),
+            monedaDetectada = currency,
+            tasaDelDia = appliedRate
         )
+        val frozenUsd = calc.montoUsd.coerceAtLeast(0.01)
+        val frozenBs = calc.montoBs
+        val safeRate = calc.tasaAplicada
+        val storedOrigCurrency = when (calc.monedaDetectada) {
+            "VES" -> snap.settings.secondaryCurrency.ifBlank { "VES" }
+            "USDT" -> "USDT"
+            else -> "USD"
+        }
         viewModelScope.launch {
             val tx = TransactionItem(
                 userId = currentUserId,
@@ -672,7 +863,7 @@ class MetaClaraViewModel(
                 montoBs = frozenBs,
                 tasaAplicada = safeRate,
                 originalAmount = ExactCurrencyMath.roundMoney(amount.coerceAtLeast(0.01)),
-                originalCurrency = currency,
+                originalCurrency = storedOrigCurrency,
                 exchangeRateUsed = safeRate,
                 category = category,
                 pocketId = "",
@@ -714,16 +905,23 @@ class MetaClaraViewModel(
     ) {
         val snap = currentSnapshot()
         val effectiveDate = newDateIso.ifBlank { oldTx.dateIso }
-        val appliedRate = if (effectiveDate == oldTx.dateIso && oldTx.frozenRate > 0.0) {
+        val currencyChanged = !ExactCurrencyMath.normalizeCurrencyLabel(oldTx.originalCurrency)
+            .equals(ExactCurrencyMath.normalizeCurrencyLabel(newMoneda), ignoreCase = true)
+        val appliedRate = if (!currencyChanged && effectiveDate == oldTx.dateIso && oldTx.frozenRate > 0.0) {
             oldTx.frozenRate
         } else {
-            snap.resolveRateForDate(effectiveDate)
+            snap.resolveRateForCurrencyAndDate(newMoneda, effectiveDate, todayIso())
         }
         val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
             rawAmount = newRawAmount.coerceAtLeast(0.01),
             monedaDetectada = newMoneda,
             tasaDelDia = appliedRate
         )
+        val storedOrigCurrency = when (calc.monedaDetectada) {
+            "VES" -> snap.settings.secondaryCurrency.ifBlank { "VES" }
+            "USDT" -> "USDT"
+            else -> "USD"
+        }
         val updatedTx = oldTx.copy(
             title = newTitle.trim().ifBlank { oldTx.title },
             kind = newKind.name,
@@ -732,7 +930,7 @@ class MetaClaraViewModel(
             montoBs = calc.montoBs,
             tasaAplicada = calc.tasaAplicada,
             originalAmount = ExactCurrencyMath.roundMoney(newRawAmount.coerceAtLeast(0.01)),
-            originalCurrency = if (calc.monedaDetectada == "VES") snap.settings.secondaryCurrency else snap.settings.primaryCurrency,
+            originalCurrency = storedOrigCurrency,
             exchangeRateUsed = calc.tasaAplicada,
             category = newCategory,
             antExpense = if (newKind == TxKind.EXPENSE) isAntExpense else false,
@@ -760,7 +958,13 @@ class MetaClaraViewModel(
 
     // --- Goals ---
 
-    fun createGoal(title: String, targetPrimary: Double, targetDateIso: String) {
+    fun createGoal(
+        title: String,
+        targetPrimary: Double,
+        targetDateIso: String,
+        currency: String = "USD"
+    ) {
+        val cleanGoalCurrency = if (currency.equals("USDT", ignoreCase = true)) "USDT" else "USD"
         viewModelScope.launch {
             val hasPrimary = currentSnapshot().goals.any { it.primaryGoal }
             repository.addGoal(
@@ -770,13 +974,14 @@ class MetaClaraViewModel(
                     title = title,
                     targetPrimary = targetPrimary.coerceAtLeast(1.0),
                     savedPrimary = 0.0,
+                    currency = cleanGoalCurrency,
                     targetDateIso = targetDateIso.ifBlank { "2027-06-01" },
                     primaryGoal = !hasPrimary,
                     completed = false
                 )
             ).onSuccess {
                 soundPlayer.playIncome()
-                showToast("Meta \"$title\" agregada", ToastKind.SUCCESS)
+                showToast("Meta \"$title\" ($cleanGoalCurrency) agregada", ToastKind.SUCCESS)
             }.onFailure {
                 showToast(it.localizedMessage ?: "Error al crear meta", ToastKind.ERROR)
             }
@@ -795,7 +1000,12 @@ class MetaClaraViewModel(
         val snap = currentSnapshot()
         val settings = snap.settings
         val today = todayIso()
-        val rate = snap.resolveRateForDate(today)
+        val rate = snap.resolveRateForCurrencyAndDate(
+            currency = monedaInput,
+            dateIso = today,
+            todayIso = today,
+            vesFallbackCurrency = goal.effectiveCurrency
+        )
         val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
             rawAmount = rawAmount,
             monedaDetectada = monedaInput,
@@ -809,7 +1019,11 @@ class MetaClaraViewModel(
                 return
             }
         }
-        val origCurrency = if (calc.monedaDetectada == "VES") settings.secondaryCurrency else settings.primaryCurrency
+        val origCurrency = when (calc.monedaDetectada) {
+            "VES" -> settings.secondaryCurrency.ifBlank { "VES" }
+            "USDT" -> "USDT"
+            else -> "USD"
+        }
 
         viewModelScope.launch {
             repository.contributeToGoal(
@@ -832,12 +1046,13 @@ class MetaClaraViewModel(
                 } else {
                     soundPlayer.playIncome()
                 }
+                val formattedUnit = ExactCurrencyMath.formatUnit(calc.montoUsd, goal.effectiveCurrency)
                 val msg = if (reachesComplete) {
                     "¡Meta \"${goal.title}\" completada!"
                 } else if (fromAvailable) {
-                    "Abonado ${ExactCurrencyMath.formatUsd(calc.montoUsd)} a \"${goal.title}\""
+                    "Abonado $formattedUnit a \"${goal.title}\""
                 } else {
-                    "Ingreso de ${ExactCurrencyMath.formatUsd(calc.montoUsd)} abonado a \"${goal.title}\""
+                    "Ingreso de $formattedUnit abonado a \"${goal.title}\""
                 }
                 showToast(msg, ToastKind.SUCCESS)
                 onComplete()
@@ -858,7 +1073,12 @@ class MetaClaraViewModel(
         val snap = currentSnapshot()
         val settings = snap.settings
         val today = todayIso()
-        val rate = snap.resolveRateForDate(today)
+        val rate = snap.resolveRateForCurrencyAndDate(
+            currency = monedaInput,
+            dateIso = today,
+            todayIso = today,
+            vesFallbackCurrency = goal.effectiveCurrency
+        )
         val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
             rawAmount = rawAmount,
             monedaDetectada = monedaInput,
@@ -868,7 +1088,11 @@ class MetaClaraViewModel(
             showToast("El monto excede lo ahorrado", ToastKind.WARNING)
             return
         }
-        val origCurrency = if (calc.monedaDetectada == "VES") settings.secondaryCurrency else settings.primaryCurrency
+        val origCurrency = when (calc.monedaDetectada) {
+            "VES" -> settings.secondaryCurrency.ifBlank { "VES" }
+            "USDT" -> "USDT"
+            else -> "USD"
+        }
 
         viewModelScope.launch {
             repository.withdrawFromGoal(

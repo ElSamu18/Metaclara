@@ -29,7 +29,9 @@ interface FinanceDataSource {
         dailyLimitPrimary: Double,
         darkTheme: Boolean,
         streakDays: Long,
-        lastStreakDate: String
+        lastStreakDate: String,
+        usdRate: Double = -1.0,
+        usdtRate: Double = -1.0
     ): Result<Unit>
 
     suspend fun recordDailyRate(

@@ -40,6 +40,8 @@ class LocalProfileStore internal constructor(
         val LAST_KNOWN_USDT_RATE = doublePreferencesKey("lastKnownUsdtRate")
         val LAST_RATE_UPDATED_AT = longPreferencesKey("lastRateUpdatedAt")
         val LAST_RATE_SOURCE = stringPreferencesKey("lastRateSource")
+        val MANUAL_USD_PINNED = booleanPreferencesKey("manualUsdPinned")
+        val MANUAL_USDT_PINNED = booleanPreferencesKey("manualUsdtPinned")
         val SOUNDS_ENABLED = booleanPreferencesKey("metaclara_sounds_enabled")
     }
 
@@ -63,6 +65,8 @@ class LocalProfileStore internal constructor(
             lastKnownUsdtRate = prefs[Keys.LAST_KNOWN_USDT_RATE] ?: 0.0,
             lastRateUpdatedAt = prefs[Keys.LAST_RATE_UPDATED_AT] ?: 0L,
             lastRateSource = prefs[Keys.LAST_RATE_SOURCE] ?: RateOrigin.MANUAL.name,
+            manualUsdPinned = prefs[Keys.MANUAL_USD_PINNED] ?: false,
+            manualUsdtPinned = prefs[Keys.MANUAL_USDT_PINNED] ?: false,
             soundsEnabled = prefs[Keys.SOUNDS_ENABLED] ?: true
         )
     }
@@ -135,6 +139,8 @@ class LocalProfileStore internal constructor(
         origin: RateOrigin,
         officialRate: Double? = null,
         parallelRate: Double? = null,
+        manualUsdPinned: Boolean? = null,
+        manualUsdtPinned: Boolean? = null,
         updatedAtMillis: Long = System.currentTimeMillis()
     ) {
         val cleanActive = ExactCurrencyMath.roundRate(activeRate)
@@ -153,6 +159,12 @@ class LocalProfileStore internal constructor(
                 prefs[Keys.LAST_KNOWN_USDT_RATE] = ExactCurrencyMath.roundRate(parallelRate)
             } else if (cleanCurr == "USDT") {
                 prefs[Keys.LAST_KNOWN_USDT_RATE] = cleanActive
+            }
+            if (manualUsdPinned != null) {
+                prefs[Keys.MANUAL_USD_PINNED] = manualUsdPinned
+            }
+            if (manualUsdtPinned != null) {
+                prefs[Keys.MANUAL_USDT_PINNED] = manualUsdtPinned
             }
         }
     }

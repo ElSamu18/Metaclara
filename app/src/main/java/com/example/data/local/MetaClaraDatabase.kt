@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GoalEntity::class,
         ChallengeEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MetaClaraDatabase : RoomDatabase() {
@@ -63,6 +63,27 @@ abstract class MetaClaraDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE goals ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'"
+                )
+                db.execSQL(
+                    "ALTER TABLE user_settings ADD COLUMN usdRate REAL NOT NULL DEFAULT 0.0"
+                )
+                db.execSQL(
+                    "ALTER TABLE user_settings ADD COLUMN usdtRate REAL NOT NULL DEFAULT 0.0"
+                )
+                db.execSQL(
+                    """
+                    UPDATE user_settings
+                    SET usdRate = CASE WHEN primaryCurrency = 'USD' THEN exchangeRate ELSE 0.0 END,
+                        usdtRate = CASE WHEN primaryCurrency = 'USDT' THEN exchangeRate ELSE 0.0 END
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): MetaClaraDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -70,7 +91,7 @@ abstract class MetaClaraDatabase : RoomDatabase() {
                     MetaClaraDatabase::class.java,
                     "metaclara_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }
