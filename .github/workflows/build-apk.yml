@@ -32,9 +32,22 @@ jobs:
       - name: Prepare debug keystore
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
+            keytool -list -keystore debug.keystore -storepass android
           elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            keytool -list -keystore debug.keystore -storepass android
+          fi
+
+      - name: Prepare metaclara.jks from ANDROID_KEYSTORE_BASE64 (if configured)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > metaclara.jks
+            keytool -list -keystore metaclara.jks -storepass metaclara123
+          else
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; MetaClara.apk will use debug.keystore."
           fi
 
       - name: Verify AndroidManifest adjustResize soft input mode
@@ -64,6 +77,39 @@ jobs:
             echo "ERROR: Debug APK not found in build outputs"
             exit 1
           fi
+
+      - name: Sign MetaClara.apk with v1 + v2 schemes and verify
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            echo "ERROR: Android SDK build-tools not found under $SDK_ROOT"
+            exit 1
+          fi
+          "$BUILD_TOOLS_DIR/zipalign" -f -p 4 MetaClara.apk MetaClara-aligned.apk
+          mv MetaClara-aligned.apk MetaClara.apk
+          if [ -f metaclara.jks ]; then
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks metaclara.jks \
+              --ks-pass pass:metaclara123 \
+              --ks-key-alias metaclara \
+              --key-pass pass:metaclara123 \
+              --min-sdk-version 21 \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              MetaClara.apk
+          else
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks debug.keystore \
+              --ks-pass pass:android \
+              --ks-key-alias androiddebugkey \
+              --key-pass pass:android \
+              --min-sdk-version 21 \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              MetaClara.apk
+          fi
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --min-sdk-version 21 MetaClara.apk
 
       - name: Read app version from public/version.json
         id: app_version
