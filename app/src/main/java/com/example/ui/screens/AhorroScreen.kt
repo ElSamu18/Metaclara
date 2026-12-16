@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Goal
 import com.example.ui.components.AnimatedEmeraldProgressBar
+import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
 import com.example.ui.components.bringIntoViewOnFocus
@@ -471,6 +472,7 @@ private fun NewGoalDialog(
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
         val isKeyboardOpen = LocalModalKeyboardOpen.current
+        val bottomSafePadding = LocalModalBottomSafePadding.current
 
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -560,21 +562,26 @@ private fun NewGoalDialog(
                         .bringIntoViewOnFocus()
                         .testTag("new_goal_date_input")
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
             HorizontalDivider(color = ext.cardBorder)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp),
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = if (isKeyboardOpen) 10.dp else 14.dp,
+                        bottom = bottomSafePadding
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
-                        .height(50.dp)
+                        .height(52.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("new_goal_cancel_button")
                 ) {
@@ -590,11 +597,13 @@ private fun NewGoalDialog(
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = EmeraldPrimary,
-                        contentColor = Color.White
+                        contentColor = Color.White,
+                        disabledContainerColor = EmeraldPrimary.copy(alpha = 0.42f),
+                        disabledContentColor = Color.White.copy(alpha = 0.85f)
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(52.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("new_goal_confirm_button")
                 ) {

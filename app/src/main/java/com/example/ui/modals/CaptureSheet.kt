@@ -84,6 +84,7 @@ import com.example.data.model.ParsedCaptureItem
 import com.example.data.model.TxKind
 import com.example.data.model.TxSource
 import com.example.data.model.UserSettings
+import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
 import com.example.ui.components.bringIntoViewOnFocus
@@ -314,6 +315,7 @@ private fun TextCaptureSection(
 ) {
     val ext = LocalExtendedColors.current
     val isKeyboardOpen = LocalModalKeyboardOpen.current
+    val bottomSafePadding = LocalModalBottomSafePadding.current
     var inputText by rememberSaveable { mutableStateOf("") }
     val isIncome = selectedKind == TxKind.INCOME
     val exampleText = if (isIncome) {
@@ -366,22 +368,34 @@ private fun TextCaptureSection(
                     color = CoralDanger
                 )
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
         }
 
         HorizontalDivider(color = ext.cardBorder)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp)
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = if (isKeyboardOpen) 10.dp else 14.dp,
+                    bottom = bottomSafePadding
+                )
         ) {
             Button(
                 onClick = { onAnalyzeText(inputText.trim()) },
                 enabled = inputText.isNotBlank() && !isLoading,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EmeraldPrimary,
+                    contentColor = Color.White,
+                    disabledContainerColor = EmeraldPrimary.copy(alpha = 0.42f),
+                    disabledContentColor = Color.White.copy(alpha = 0.85f)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .height(52.dp)
                     .testTag("capture_analyze_text_button")
             ) {
                 if (isLoading) {
@@ -392,7 +406,7 @@ private fun TextCaptureSection(
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isIncome) "Desglosar ingresos" else "Desglosar egresos",
+                        text = if (isIncome) "Registrar ingreso" else "Registrar gasto",
                         color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
@@ -413,6 +427,7 @@ private fun VoiceCaptureSection(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
+    val bottomSafePadding = LocalModalBottomSafePadding.current
     var micError by remember { mutableStateOf<String?>(null) }
     val isIncome = selectedKind == TxKind.INCOME
 
@@ -437,7 +452,7 @@ private fun VoiceCaptureSection(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = bottomSafePadding),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -528,6 +543,7 @@ private fun OcrCaptureSection(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
+    val bottomSafePadding = LocalModalBottomSafePadding.current
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
     var imageError by remember { mutableStateOf<String?>(null) }
     val isIncome = selectedKind == TxKind.INCOME
@@ -565,7 +581,7 @@ private fun OcrCaptureSection(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = bottomSafePadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
@@ -645,6 +661,7 @@ private fun ConfirmExtractedItemsSection(
 ) {
     val ext = LocalExtendedColors.current
     val isKeyboardOpen = LocalModalKeyboardOpen.current
+    val bottomSafePadding = LocalModalBottomSafePadding.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val todayIso = remember { shiftDateIso(0) }
@@ -958,35 +975,43 @@ private fun ConfirmExtractedItemsSection(
             }
         }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
 
         HorizontalDivider(color = ext.cardBorder)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp),
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = if (isKeyboardOpen) 10.dp else 14.dp,
+                    bottom = bottomSafePadding
+                ),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OutlinedButton(
                 onClick = onCancel,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.height(50.dp)
+                modifier = Modifier.height(52.dp)
             ) {
                 Text("Volver")
             }
             Button(
                 onClick = { onConfirmAll(editableItems.toList()) },
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EmeraldPrimary,
+                    contentColor = Color.White
+                ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
+                    .height(52.dp)
                     .testTag("capture_confirm_all_button")
             ) {
                 Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Guardar en 1 toque", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Confirmar registro", color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1003,6 +1028,7 @@ private fun ManualCaptureSection(
 ) {
     val ext = LocalExtendedColors.current
     val isKeyboardOpen = LocalModalKeyboardOpen.current
+    val bottomSafePadding = LocalModalBottomSafePadding.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val todayIso = remember { shiftDateIso(0) }
@@ -1182,7 +1208,7 @@ private fun ManualCaptureSection(
             }
         }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
 
         val canSubmit = title.isNotBlank() && parsedAmount > 0.0
@@ -1190,7 +1216,12 @@ private fun ManualCaptureSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp)
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = if (isKeyboardOpen) 10.dp else 14.dp,
+                    bottom = bottomSafePadding
+                )
         ) {
             Button(
                 onClick = {
@@ -1206,16 +1237,21 @@ private fun ManualCaptureSection(
                 },
                 enabled = canSubmit,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EmeraldPrimary,
+                    contentColor = Color.White,
+                    disabledContainerColor = EmeraldPrimary.copy(alpha = 0.42f),
+                    disabledContentColor = Color.White.copy(alpha = 0.85f)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .height(52.dp)
                     .testTag("manual_save_button")
             ) {
                 Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (isIncome) "Guardar ingreso" else "Guardar egreso",
+                    text = if (isIncome) "Registrar ingreso" else "Registrar gasto",
                     color = Color.White,
                     fontWeight = FontWeight.Bold
                 )

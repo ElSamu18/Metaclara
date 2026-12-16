@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.PersistentBottomSheetDialog
 import com.example.ui.theme.CoralDanger
 import com.example.ui.theme.EmeraldDark
@@ -69,15 +70,13 @@ fun SupportTalentSheet(
     val ext = LocalExtendedColors.current
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        val bottomSafePadding = LocalModalBottomSafePadding.current
+
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -122,9 +121,16 @@ fun SupportTalentSheet(
                 }
             }
 
-            SupportVenezuelanTalentCardContent()
-
-            Spacer(modifier = Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = bottomSafePadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SupportVenezuelanTalentCardContent()
+            }
         }
     }
 }

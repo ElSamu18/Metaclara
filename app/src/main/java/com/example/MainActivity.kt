@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -27,6 +29,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -34,13 +37,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -51,6 +58,8 @@ import com.example.data.local.MetaClaraDatabase
 import com.example.data.model.LocalProfile
 import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
+import com.example.data.remote.AppUpdateChecker
+import com.example.data.remote.AppUpdateInfo
 import com.example.data.repository.RoomFinanceRepository
 import com.example.ui.components.BrandLogo
 import com.example.ui.components.BrandLogoVariant
@@ -61,6 +70,7 @@ import com.example.ui.modals.CaptureSheet
 import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
 import com.example.ui.modals.SupportTalentSheet
+import com.example.ui.modals.UpdateAvailableModal
 import com.example.ui.screens.AhorroScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ResumenScreen
@@ -72,6 +82,7 @@ import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.ui.viewmodel.MetaClaraViewModel
 import com.example.ui.viewmodel.StreamUiState
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,9 +97,37 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MetaClaraRoot() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val profileStore = remember(context) { LocalProfileStore(context.applicationContext) }
     val profileState by profileStore.profileFlow.collectAsStateWithLifecycle(initialValue = null)
+    val updateChecker = remember { AppUpdateChecker() }
+    val updateCheckInFlight = remember { AtomicBoolean(false) }
+
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var postponedVersions by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val latestPostponed by rememberUpdatedState(postponedVersions)
+
+    DisposableEffect(lifecycleOwner, updateChecker) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && updateCheckInFlight.compareAndSet(false, true)) {
+                scope.launch {
+                    try {
+                        val update = updateChecker.checkForUpdate(latestPostponed)
+                        if (update != null && update.version !in latestPostponed) {
+                            availableUpdate = update
+                        }
+                    } finally {
+                        updateCheckInFlight.set(false)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     var onboardingPage by rememberSaveable { mutableIntStateOf(0) } // 0 = Welcome, 1 = 3-Step Tutorial
 
@@ -157,6 +196,27 @@ fun MetaClaraRoot() {
                 sessionKey = profile.profileId,
                 localProfile = profile,
                 profileStore = profileStore
+            )
+        }
+    }
+
+    val pendingUpdate = availableUpdate
+    if (pendingUpdate != null && profile.onboardingCompletado) {
+        MetaClaraTheme(darkTheme = true) {
+            UpdateAvailableModal(
+                updateInfo = pendingUpdate,
+                onDownload = {
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pendingUpdate.url)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }
+                },
+                onPostpone = {
+                    postponedVersions = postponedVersions + pendingUpdate.version
+                    availableUpdate = null
+                }
             )
         }
     }

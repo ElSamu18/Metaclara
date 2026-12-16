@@ -34,3 +34,10 @@ val CoralSoftLight = Color(0xFFFFE4E6)
 
 val SkyInfo = Color(0xFF38BDF8)
 val VioletAccent = Color(0xFF8B5CF6)
+
+// Update Notice Modal Palette
+val UpdateModalDarkBg = Color(0xFF111827)
+val UpdateModalDarkBorder = Color(0xFF1F2937)
+val UpdateModalTextPrimary = Color(0xFFF9FAFB)
+val UpdateModalTextSecondary = Color(0xFFD1D5DB)
+

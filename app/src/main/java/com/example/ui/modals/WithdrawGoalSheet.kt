@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Goal
 import com.example.data.model.UserSettings
+import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
 import com.example.ui.components.bringIntoViewOnFocus
@@ -113,6 +114,7 @@ fun WithdrawGoalSheet(
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
         val isKeyboardOpen = LocalModalKeyboardOpen.current
+        val bottomSafePadding = LocalModalBottomSafePadding.current
 
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -376,21 +378,26 @@ fun WithdrawGoalSheet(
                 tag = "withdraw_option_direct_expense"
             )
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
             HorizontalDivider(color = ext.cardBorder)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp),
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = if (isKeyboardOpen) 10.dp else 14.dp,
+                        bottom = bottomSafePadding
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
-                        .height(50.dp)
+                        .height(52.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("withdraw_goal_cancel_button")
                 ) {
@@ -415,7 +422,7 @@ fun WithdrawGoalSheet(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(52.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("withdraw_goal_confirm_button")
                 ) {

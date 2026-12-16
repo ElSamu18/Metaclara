@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.DailyRate
 import com.example.data.model.RateOrigin
 import com.example.data.model.UserSettings
+import com.example.ui.components.LocalModalBottomSafePadding
 import com.example.ui.components.LocalModalKeyboardOpen
 import com.example.ui.components.PersistentBottomSheetDialog
 import com.example.ui.components.bringIntoViewOnFocus
@@ -112,6 +113,7 @@ fun ExchangeRateSheet(
 
     PersistentBottomSheetDialog(onDismiss = onDismiss) {
         val isKeyboardOpen = LocalModalKeyboardOpen.current
+        val bottomSafePadding = LocalModalBottomSafePadding.current
 
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -317,14 +319,19 @@ fun ExchangeRateSheet(
                 }
             }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
             HorizontalDivider(color = ext.cardBorder)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = if (isKeyboardOpen) 8.dp else 12.dp)
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = if (isKeyboardOpen) 10.dp else 14.dp,
+                        bottom = bottomSafePadding
+                    )
             ) {
                 Button(
                     onClick = {
@@ -335,10 +342,15 @@ fun ExchangeRateSheet(
                     },
                     enabled = (parsedRate ?: 0.0) > 0.0,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = Color.White,
+                        disabledContainerColor = EmeraldPrimary.copy(alpha = 0.42f),
+                        disabledContentColor = Color.White.copy(alpha = 0.85f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(52.dp)
                         .testTag("save_exchange_rate_button")
                 ) {
                     Text("Guardar tasa manual y límites", color = Color.White, fontWeight = FontWeight.Bold)

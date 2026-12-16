@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +66,7 @@ import com.example.data.model.CategoryBreakdownItem
 import com.example.data.model.TransactionItem
 import com.example.data.model.TxKind
 import com.example.data.model.WeeklyAuditReport
+import com.example.data.remote.APP_VERSION
 import com.example.ui.components.formatCurrency
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.CoralDanger
@@ -572,6 +574,20 @@ fun ResumenScreen(
                         }
                     }
                 }
+            }
+
+            // 4. Discrete app version footer
+            item {
+                Text(
+                    text = "MetaClara v$APP_VERSION",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ext.textSecondary.copy(alpha = 0.72f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 6.dp)
+                        .testTag("resumen_app_version_footer")
+                )
             }
         }
     }

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.example.ui.theme.LocalExtendedColors
 import kotlinx.coroutines.delay
 
@@ -67,12 +68,18 @@ import kotlinx.coroutines.delay
 val LocalModalKeyboardOpen = compositionLocalOf { false }
 
 /**
+ * Exposes generous bottom safe-area breathing room for modal footers so action
+ * buttons never sit flush against the bottom screen edge or navigation bar.
+ */
+val LocalModalBottomSafePadding = compositionLocalOf { 28.dp }
+
+/**
  * Automatically scrolls the nearest scrollable ancestor so the focused input field
  * (plus [extraBottomPadding] breathing room) stays centered and visible above the
  * virtual keyboard and pinned modal action bar.
  */
 @OptIn(ExperimentalFoundationApi::class)
-fun Modifier.bringIntoViewOnFocus(extraBottomPadding: Dp = 20.dp): Modifier = composed {
+fun Modifier.bringIntoViewOnFocus(extraBottomPadding: Dp = 24.dp): Modifier = composed {
     val requester = remember { BringIntoViewRequester() }
     val density = LocalDensity.current
     val extraBottomPx = with(density) { extraBottomPadding.toPx() }
@@ -101,10 +108,11 @@ fun Modifier.bringIntoViewOnFocus(extraBottomPadding: Dp = 20.dp): Modifier = co
 /**
  * Bottom-sheet style modal backed by a persistent [Dialog] that NEVER closes when
  * the user lowers/dismisses the soft keyboard or taps outside on the backdrop.
- * Adapts dynamically to the visible viewport above the virtual keyboard (IME):
- * - Constrains max height to the exact available space above Gboard
- * - Shifts alignment to TopCenter with compact spacing when the keyboard opens
- * - Rounds all corners cleanly while floating above the keyboard
+ * Enforces:
+ * - Full-screen edge-to-edge Dialog window layout with IME + navigation bar insets
+ * - Maximum height of 90% of the visible viewport (or remaining space above Gboard)
+ * - Flex-column layout with clipped rounded container, scrollable body, and safe bottom padding
+ * - Automatic TopCenter positioning and compact header when the virtual keyboard is open
  */
 @Composable
 fun PersistentBottomSheetDialog(
@@ -118,6 +126,7 @@ fun PersistentBottomSheetDialog(
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val isKeyboardOpen = imeBottomPx > 0
+    val bottomSafePadding = if (isKeyboardOpen) 14.dp else 28.dp
 
     Dialog(
         onDismissRequest = { /* Intentionally ignored so keyboard/back/outside tap never auto-closes */ },
@@ -131,6 +140,11 @@ fun PersistentBottomSheetDialog(
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect {
             dialogWindow?.let { window ->
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
                 @Suppress("DEPRECATION")
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 window.setDimAmount(0f)
@@ -156,7 +170,11 @@ fun PersistentBottomSheetDialog(
                 ),
             contentAlignment = if (isKeyboardOpen) Alignment.TopCenter else Alignment.BottomCenter
         ) {
-            val availableHeight = (maxHeight - if (isKeyboardOpen) 4.dp else 0.dp).coerceAtLeast(180.dp)
+            val availableHeight = if (isKeyboardOpen) {
+                (maxHeight - 8.dp).coerceAtLeast(180.dp)
+            } else {
+                minOf(maxHeight * 0.90f, (maxHeight - 24.dp).coerceAtLeast(180.dp))
+            }
             val sheetShape = if (isKeyboardOpen) {
                 RoundedCornerShape(24.dp)
             } else {
@@ -171,12 +189,16 @@ fun PersistentBottomSheetDialog(
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .heightIn(max = availableHeight)
+                    .clip(sheetShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { /* Consume taps inside the sheet so they don't hit the backdrop */ }
             ) {
-                CompositionLocalProvider(LocalModalKeyboardOpen provides isKeyboardOpen) {
+                CompositionLocalProvider(
+                    LocalModalKeyboardOpen provides isKeyboardOpen,
+                    LocalModalBottomSafePadding provides bottomSafePadding
+                ) {
                     Column(
                         modifier = Modifier.fillMaxWidth()
                     ) {
