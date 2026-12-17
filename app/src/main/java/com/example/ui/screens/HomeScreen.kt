@@ -88,8 +88,6 @@ fun HomeScreen(
     onOpenCapture: () -> Unit,
     onOpenSavingsTab: () -> Unit,
     onOpenAllMovements: () -> Unit,
-    onEditTransaction: (TransactionItem) -> Unit,
-    onDeleteTransaction: (TransactionItem) -> Unit,
     onSelectTransaction: (TransactionItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -352,7 +350,7 @@ fun HomeScreen(
                     val alertText = if (isOverDailyLimit) {
                         "Excediste tu límite diario (${formatCurrency(todaySpentPrimary, settings.primaryCurrency)} / ${formatCurrency(settings.dailyLimitPrimary, settings.primaryCurrency)})"
                     } else {
-                        "Llevas $todayAntCount gasto(s) hormiga hoy. ¡Cuida tu racha!"
+                        "Llevas $todayAntCount gasto(s) hormiga hoy. ¡Cuida tu presupuesto!"
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -452,9 +450,7 @@ fun HomeScreen(
                     TransactionRowCard(
                         tx = tx,
                         primaryCurrency = settings.primaryCurrency,
-                        onClick = { onSelectTransaction(tx) },
-                        onEdit = if (tx.kindEnum == TxKind.TRANSFER) null else ({ onEditTransaction(tx) }),
-                        onDelete = { onDeleteTransaction(tx) }
+                        onClick = { onSelectTransaction(tx) }
                     )
                 }
             }
@@ -549,9 +545,7 @@ private fun CompactStripMetric(
 fun TransactionRowCard(
     tx: TransactionItem,
     primaryCurrency: String,
-    onClick: (() -> Unit)? = null,
-    onEdit: (() -> Unit)? = null,
-    onDelete: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null
 ) {
     val ext = LocalExtendedColors.current
     val isTransfer = tx.kindEnum == TxKind.TRANSFER
@@ -599,7 +593,7 @@ fun TransactionRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -713,38 +707,6 @@ fun TransactionRowCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = ext.textSecondary
                 )
-            }
-
-            if (onEdit != null && !isTransfer) {
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Editar movimiento",
-                        tint = ext.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            if (onDelete != null) {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Eliminar movimiento",
-                        tint = ext.textSecondary.copy(alpha = 0.75f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
         }
     }

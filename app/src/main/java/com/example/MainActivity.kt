@@ -442,7 +442,7 @@ fun MetaClaraAppShell(
                                     displayName = localProfile.displayName.ifBlank { viewModel.ownerDisplayName },
                                     settings = data.settings,
                                     rateSyncState = rateSyncState,
-                                    showGreetingAndStreak = currentTab == MainTab.INICIO,
+                                    showGreeting = currentTab == MainTab.INICIO,
                                     onSwitchCurrency = { newCurr -> viewModel.switchPrimaryCurrency(newCurr) },
                                     onEditExchangeRate = { showExchangeRateSheet = true },
                                     onRefreshExchangeRate = { viewModel.refreshExchangeRatesManual() },
@@ -461,8 +461,6 @@ fun MetaClaraAppShell(
                                         },
                                         onOpenSavingsTab = { currentTab = MainTab.AHORRO },
                                         onOpenAllMovements = { currentTab = MainTab.RESUMEN },
-                                        onEditTransaction = { editingTransactionId = it.id },
-                                        onDeleteTransaction = { viewModel.deleteTransaction(it) },
                                         onSelectTransaction = { detailTransactionId = it.id }
                                     )
 
@@ -506,8 +504,6 @@ fun MetaClaraAppShell(
                                         onAcceptMicroChallenge = { report ->
                                             viewModel.acceptWeeklyMicroChallenge(report)
                                         },
-                                        onEditTransaction = { editingTransactionId = it.id },
-                                        onDeleteTransaction = { viewModel.deleteTransaction(it) },
                                         onSelectTransaction = { detailTransactionId = it.id },
                                         onOpenHelp = {
                                             revisitPage = 0

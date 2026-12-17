@@ -802,11 +802,9 @@ class MetaClaraViewModel(
         val snap = currentSnapshot()
         val effectiveBytes = evidenceBytes ?: (captureAiState.value as? CaptureAiState.ReadyToConfirm)?.evidenceBytes
         viewModelScope.launch {
-            var anyAnt = false
             var anyFailure: String? = null
             var imageSaveFailed = false
             editedItems.forEachIndexed { idx, item ->
-                if (item.isAntExpense && item.kind == TxKind.EXPENSE) anyAnt = true
                 val appliedRate = snap.resolveRateForCurrencyAndDate(item.monedaDetectada, item.dateIso, todayIso())
                 val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
                     rawAmount = item.amount.coerceAtLeast(0.01),
@@ -846,19 +844,6 @@ class MetaClaraViewModel(
                 repository.addTransactionDirect(currentUserId, tx).onFailure {
                     anyFailure = it.localizedMessage ?: "Error al guardar movimiento"
                 }
-            }
-            if (anyAnt && snap.settings.streakDays > 0) {
-                repository.updateSettings(
-                    userId = currentUserId,
-                    primaryCurrency = snap.settings.primaryCurrency,
-                    secondaryCurrency = snap.settings.secondaryCurrency,
-                    exchangeRate = snap.settings.exchangeRate,
-                    lastRateDate = snap.settings.lastRateDate,
-                    dailyLimitPrimary = snap.settings.dailyLimitPrimary,
-                    darkTheme = snap.settings.darkTheme,
-                    streakDays = 0L,
-                    lastStreakDate = todayIso()
-                )
             }
             if (anyFailure != null) {
                 showToast(anyFailure!!, ToastKind.ERROR)

@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Share
@@ -116,8 +115,6 @@ fun ResumenScreen(
     onPlayTap: () -> Unit = {},
     onRunAudit: () -> Unit,
     onAcceptMicroChallenge: (WeeklyAuditReport) -> Unit,
-    onEditTransaction: (TransactionItem) -> Unit,
-    onDeleteTransaction: (TransactionItem) -> Unit,
     onSelectTransaction: (TransactionItem) -> Unit = {},
     onOpenHelp: () -> Unit,
     onOpenSupport: () -> Unit,
@@ -244,7 +241,7 @@ fun ResumenScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Direct Streak + AI Audit Launcher (No info card)
+            // 1. AI Audit Launcher (No info card)
             item {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -270,7 +267,7 @@ fun ResumenScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.LocalFireDepartment,
+                                        imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = null,
                                         tint = EmeraldPrimary,
                                         modifier = Modifier.size(22.dp)
@@ -279,13 +276,13 @@ fun ResumenScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "Racha actual: ${settings.streakDays} días",
+                                        text = "Auditor Financiero con IA",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Auditoría inteligente de tus últimos 30 días",
+                                        text = "Diagnóstico inteligente de tus últimos 30 días",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = ext.textSecondary
                                     )
@@ -619,9 +616,7 @@ fun ResumenScreen(
                     TransactionRowCard(
                         tx = tx,
                         primaryCurrency = settings.primaryCurrency,
-                        onClick = { onSelectTransaction(tx) },
-                        onEdit = if (tx.kindEnum == TxKind.TRANSFER) null else ({ onEditTransaction(tx) }),
-                        onDelete = { onDeleteTransaction(tx) }
+                        onClick = { onSelectTransaction(tx) }
                     )
                 }
             }

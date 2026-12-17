@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
@@ -192,7 +191,7 @@ fun MetaClaraHeader(
     displayName: String,
     settings: UserSettings,
     rateSyncState: RateSyncUiState,
-    showGreetingAndStreak: Boolean,
+    showGreeting: Boolean = true,
     onSwitchCurrency: (String) -> Unit = {},
     onEditExchangeRate: () -> Unit,
     onRefreshExchangeRate: () -> Unit,
@@ -495,15 +494,14 @@ fun MetaClaraHeader(
             }
         }
 
-        if (showGreetingAndStreak) {
+        if (showGreeting) {
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
                     .testTag("inicio_greeting_row"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Hola, $displayName",
@@ -511,37 +509,8 @@ fun MetaClaraHeader(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    overflow = TextOverflow.Ellipsis
                 )
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Surface(
-                    color = ext.emeraldSoft,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
-                    modifier = Modifier.testTag("inicio_streak_badge")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LocalFireDepartment,
-                            contentDescription = "Racha de ahorro",
-                            tint = EmeraldPrimary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "${settings.streakDays}d racha",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = EmeraldPrimary
-                        )
-                    }
-                }
             }
         }
     }
