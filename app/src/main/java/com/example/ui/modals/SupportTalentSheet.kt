@@ -26,11 +26,14 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -68,6 +71,7 @@ const val METACLARA_BINANCE_PAY_ID = "1273639870"
 @Composable
 fun SupportTalentSheet(
     onPlayTap: () -> Unit = {},
+    onOpenShare: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val ext = LocalExtendedColors.current
@@ -132,7 +136,10 @@ fun SupportTalentSheet(
                     .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = bottomSafePadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SupportVenezuelanTalentCardContent(onPlayTap = onPlayTap)
+                SupportVenezuelanTalentCardContent(
+                    onPlayTap = onPlayTap,
+                    onOpenShare = onOpenShare
+                )
             }
         }
     }
@@ -141,6 +148,7 @@ fun SupportTalentSheet(
 @Composable
 fun SupportVenezuelanTalentCardContent(
     onPlayTap: () -> Unit = {},
+    onOpenShare: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -305,6 +313,32 @@ fun SupportVenezuelanTalentCardContent(
                     style = MaterialTheme.typography.labelSmall,
                     color = ext.textSecondary
                 )
+            }
+
+            if (onOpenShare != null) {
+                HorizontalDivider(color = ext.cardBorder)
+                OutlinedButton(
+                    onClick = onOpenShare,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("support_open_share_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = null,
+                        tint = EmeraldPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Compartir app con código QR",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }

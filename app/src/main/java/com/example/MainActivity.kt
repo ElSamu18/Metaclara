@@ -86,6 +86,7 @@ import com.example.ui.components.showToast
 import com.example.ui.modals.CaptureSheet
 import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
+import com.example.ui.modals.ShareAppSheet
 import com.example.ui.modals.SupportTalentSheet
 import com.example.ui.modals.TransactionDetailSheet
 import com.example.ui.modals.UpdateAvailableModal
@@ -297,6 +298,7 @@ fun MetaClaraAppShell(
     var detailTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
     var showExchangeRateSheet by rememberSaveable { mutableStateOf(false) }
     var showSupportSheet by rememberSaveable { mutableStateOf(false) }
+    var showShareSheet by rememberSaveable { mutableStateOf(false) }
     var revisitingOnboarding by rememberSaveable { mutableStateOf(false) }
     var revisitPage by rememberSaveable { mutableIntStateOf(0) }
 
@@ -445,6 +447,7 @@ fun MetaClaraAppShell(
                                     onEditExchangeRate = { showExchangeRateSheet = true },
                                     onRefreshExchangeRate = { viewModel.refreshExchangeRatesManual() },
                                     onOpenSupport = { showSupportSheet = true },
+                                    onOpenShare = { showShareSheet = true },
                                     onToggleTheme = { viewModel.toggleTheme() }
                                 )
 
@@ -511,6 +514,7 @@ fun MetaClaraAppShell(
                                             revisitingOnboarding = true
                                         },
                                         onOpenSupport = { showSupportSheet = true },
+                                        onOpenShare = { showShareSheet = true },
                                         onShowMessage = { msg, kind ->
                                             showToast(msg, kind)
                                         }
@@ -643,7 +647,18 @@ fun MetaClaraAppShell(
                         if (showSupportSheet) {
                             SupportTalentSheet(
                                 onPlayTap = { viewModel.playTapSound() },
+                                onOpenShare = {
+                                    showSupportSheet = false
+                                    showShareSheet = true
+                                },
                                 onDismiss = { showSupportSheet = false }
+                            )
+                        }
+
+                        if (showShareSheet) {
+                            ShareAppSheet(
+                                onPlayTap = { viewModel.playTapSound() },
+                                onDismiss = { showShareSheet = false }
                             )
                         }
                     }

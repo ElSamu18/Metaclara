@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -196,6 +197,7 @@ fun MetaClaraHeader(
     onEditExchangeRate: () -> Unit,
     onRefreshExchangeRate: () -> Unit,
     onOpenSupport: () -> Unit,
+    onOpenShare: (() -> Unit)? = null,
     onToggleTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -457,6 +459,23 @@ fun MetaClaraHeader(
                         tint = CoralDanger.copy(alpha = 0.92f),
                         modifier = Modifier.size(19.dp)
                     )
+                }
+
+                if (onOpenShare != null) {
+                    IconButton(
+                        onClick = onOpenShare,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("share_app_header_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Compartir MetaClara",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
 
                 IconButton(
