@@ -87,6 +87,7 @@ import com.example.ui.modals.CaptureSheet
 import com.example.ui.modals.EditTransactionSheet
 import com.example.ui.modals.ExchangeRateSheet
 import com.example.ui.modals.SupportTalentSheet
+import com.example.ui.modals.TransactionDetailSheet
 import com.example.ui.modals.UpdateAvailableModal
 import com.example.ui.screens.AhorroScreen
 import com.example.ui.screens.HomeScreen
@@ -99,6 +100,7 @@ import com.example.ui.viewmodel.MetaClaraDashboardState
 import com.example.ui.viewmodel.MetaClaraViewModel
 import com.example.ui.viewmodel.StreamUiState
 import com.example.util.AndroidSoundEffectsEngine
+import com.example.util.EvidenceImageHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -266,7 +268,9 @@ fun MetaClaraAppShell(
                     financeEngine = LocalFinanceEngine(),
                     currentUserId = sessionKey,
                     profileStore = profileStore,
-                    soundPlayer = soundPlayer
+                    soundPlayer = soundPlayer,
+                    evidenceWriter = { bytes, hint -> EvidenceImageHelper.persistEvidenceBytes(app, bytes, hint) },
+                    evidenceDeleter = { path -> EvidenceImageHelper.deleteEvidenceFileIfOwned(app, path) }
                 )
             }
         }
@@ -290,6 +294,7 @@ fun MetaClaraAppShell(
     var showCaptureSheet by rememberSaveable { mutableStateOf(false) }
     var initialCaptureKindName by rememberSaveable { mutableStateOf(TxKind.EXPENSE.name) }
     var editingTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
     var showExchangeRateSheet by rememberSaveable { mutableStateOf(false) }
     var showSupportSheet by rememberSaveable { mutableStateOf(false) }
     var revisitingOnboarding by rememberSaveable { mutableStateOf(false) }
@@ -454,7 +459,8 @@ fun MetaClaraAppShell(
                                         onOpenSavingsTab = { currentTab = MainTab.AHORRO },
                                         onOpenAllMovements = { currentTab = MainTab.RESUMEN },
                                         onEditTransaction = { editingTransactionId = it.id },
-                                        onDeleteTransaction = { viewModel.deleteTransaction(it) }
+                                        onDeleteTransaction = { viewModel.deleteTransaction(it) },
+                                        onSelectTransaction = { detailTransactionId = it.id }
                                     )
 
                                     MainTab.AHORRO -> AhorroScreen(
@@ -499,6 +505,7 @@ fun MetaClaraAppShell(
                                         },
                                         onEditTransaction = { editingTransactionId = it.id },
                                         onDeleteTransaction = { viewModel.deleteTransaction(it) },
+                                        onSelectTransaction = { detailTransactionId = it.id },
                                         onOpenHelp = {
                                             revisitPage = 0
                                             revisitingOnboarding = true
@@ -532,21 +539,55 @@ fun MetaClaraAppShell(
                                 resolveRateForCurrencyAndDate = { curr, dateIso ->
                                     data.resolveRateForCurrencyAndDate(curr, dateIso)
                                 },
-                                onAnalyzeText = { text, kind -> viewModel.analyzeNaturalText(text, kind) },
-                                onAnalyzeVoiceText = { spoken, kind -> viewModel.analyzeVoiceText(spoken, kind) },
-                                onAnalyzeImage = { bmp, kind -> viewModel.analyzeReceiptImage(bmp, kind) },
-                                onConfirmAiItems = { items, source ->
-                                    viewModel.saveConfirmedCaptureItems(items, source) {
+                                onAnalyzeText = { text, kind, evidenceBytes ->
+                                    viewModel.analyzeNaturalText(text, kind, evidenceBytes)
+                                },
+                                onAnalyzeVoiceText = { spoken, kind, evidenceBytes ->
+                                    viewModel.analyzeVoiceText(spoken, kind, evidenceBytes)
+                                },
+                                onAnalyzeImage = { bmp, kind, evidenceBytes ->
+                                    viewModel.analyzeReceiptImage(bmp, kind, evidenceBytes)
+                                },
+                                onConfirmAiItems = { items, source, evidenceBytes ->
+                                    viewModel.saveConfirmedCaptureItems(items, source, evidenceBytes) {
                                         showCaptureSheet = false
                                     }
                                 },
-                                onSaveManual = { title, amt, curr, cat, isAnt, kind, dateIso ->
+                                onSaveManual = { title, amt, curr, cat, isAnt, kind, dateIso, evidenceBytes ->
                                     viewModel.saveManualTransaction(
-                                        title, amt, curr, cat, isAnt, kind, dateIso
+                                        title = title,
+                                        amount = amt,
+                                        currency = curr,
+                                        category = cat,
+                                        isAntExpense = isAnt,
+                                        kind = kind,
+                                        dateIso = dateIso,
+                                        evidenceBytes = evidenceBytes
                                     ) { showCaptureSheet = false }
                                 },
                                 onResetAiState = { viewModel.resetCaptureState() },
                                 onDismiss = { showCaptureSheet = false }
+                            )
+                        }
+
+                        val txForDetail = detailTransactionId?.let { detailId ->
+                            data.transactions.firstOrNull { it.id == detailId }
+                        }
+                        if (txForDetail != null) {
+                            TransactionDetailSheet(
+                                tx = txForDetail,
+                                onAttachOrReplaceEvidence = { bytes ->
+                                    viewModel.attachOrReplaceEvidence(txForDetail, bytes)
+                                },
+                                onEdit = {
+                                    detailTransactionId = null
+                                    editingTransactionId = txForDetail.id
+                                },
+                                onDelete = {
+                                    detailTransactionId = null
+                                    viewModel.deleteTransaction(txForDetail)
+                                },
+                                onDismiss = { detailTransactionId = null }
                             )
                         }
 

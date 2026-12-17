@@ -150,6 +150,7 @@ data class TransactionItem(
     val antExpense: Boolean = false,
     val source: String = TxSource.MANUAL.name,
     val merchantRef: String? = null,
+    val evidenceImage: String? = null,
     val dateIso: String = "2026-12-13",
     val hourOfDay: Long = 12L,
     val createdAtMillis: Long = System.currentTimeMillis(),

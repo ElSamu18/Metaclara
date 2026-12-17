@@ -26,10 +26,12 @@ import com.example.data.remote.FetchRatesResult
 import com.example.data.repository.FinanceDataSource
 import com.example.ui.components.ToastKind
 import com.example.ui.components.showToast
+import com.example.util.EvidenceImageHelper
 import com.example.util.ExactCurrencyMath
 import com.example.util.MetaClaraSoundPlayer
 import com.example.util.NoOpSoundPlayer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -61,7 +64,8 @@ sealed interface CaptureAiState {
     data class Loading(val label: String) : CaptureAiState
     data class ReadyToConfirm(
         val items: List<ParsedCaptureItem>,
-        val source: TxSource
+        val source: TxSource,
+        val evidenceBytes: ByteArray? = null
     ) : CaptureAiState
     data class Error(val message: String) : CaptureAiState
 }
@@ -184,7 +188,9 @@ class MetaClaraViewModel(
     private val currentUserId: String,
     private val profileStore: LocalProfileStore? = null,
     private val exchangeRateService: ExchangeRateService = ExchangeRateService(),
-    private val soundPlayer: MetaClaraSoundPlayer = NoOpSoundPlayer
+    private val soundPlayer: MetaClaraSoundPlayer = NoOpSoundPlayer,
+    private val evidenceWriter: (suspend (ByteArray, String) -> Result<String>)? = null,
+    private val evidenceDeleter: ((String?) -> Unit)? = null
 ) : ViewModel() {
 
     val ownerDisplayName: String get() = repository.ownerDisplayName
@@ -663,7 +669,11 @@ class MetaClaraViewModel(
 
     // --- Local Multimodal Capture ---
 
-    fun analyzeNaturalText(text: String, preferredKind: TxKind? = null) {
+    fun analyzeNaturalText(
+        text: String,
+        preferredKind: TxKind? = null,
+        evidenceBytes: ByteArray? = null
+    ) {
         if (text.isBlank()) return
         val snap = currentSnapshot()
         viewModelScope.launch {
@@ -676,7 +686,7 @@ class MetaClaraViewModel(
                     rateHistory = snap.rateHistory,
                     preferredKind = preferredKind
                 )
-                _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.TEXT_AI)
+                _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.TEXT_AI, evidenceBytes)
                 if (items.isNotEmpty()) {
                     soundPlayer.playScanSuccess()
                 }
@@ -691,7 +701,11 @@ class MetaClaraViewModel(
         }
     }
 
-    fun analyzeVoiceText(spokenText: String, preferredKind: TxKind? = null) {
+    fun analyzeVoiceText(
+        spokenText: String,
+        preferredKind: TxKind? = null,
+        evidenceBytes: ByteArray? = null
+    ) {
         if (spokenText.isBlank()) return
         val snap = currentSnapshot()
         viewModelScope.launch {
@@ -704,7 +718,7 @@ class MetaClaraViewModel(
                     rateHistory = snap.rateHistory,
                     preferredKind = preferredKind
                 )
-                _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.VOICE_AI)
+                _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.VOICE_AI, evidenceBytes)
                 if (items.isNotEmpty()) {
                     soundPlayer.playScanSuccess()
                 }
@@ -719,11 +733,18 @@ class MetaClaraViewModel(
         }
     }
 
-    fun analyzeReceiptImage(bitmap: Bitmap, preferredKind: TxKind? = null) {
+    fun analyzeReceiptImage(
+        bitmap: Bitmap,
+        preferredKind: TxKind? = null,
+        evidenceBytes: ByteArray? = null
+    ) {
         val snap = currentSnapshot()
         viewModelScope.launch {
             _captureAiState.value = CaptureAiState.Loading("Escaneando comprobante en el dispositivo...")
             try {
+                val compressedBytes = evidenceBytes ?: withContext(Dispatchers.Default) {
+                    runCatching { EvidenceImageHelper.compressEvidenceImage(bitmap).bytes }.getOrNull()
+                }
                 val items = financeEngine.parseReceiptOrTransferImage(
                     bitmap = bitmap,
                     settings = snap.settings,
@@ -731,7 +752,7 @@ class MetaClaraViewModel(
                     rateHistory = snap.rateHistory,
                     preferredKind = preferredKind
                 )
-                _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.OCR_AI)
+                _captureAiState.value = CaptureAiState.ReadyToConfirm(items, TxSource.OCR_AI, compressedBytes)
                 if (items.isNotEmpty()) {
                     soundPlayer.playScanSuccess()
                 }
@@ -749,16 +770,42 @@ class MetaClaraViewModel(
         }
     }
 
+    private suspend fun persistEvidenceWithFallback(
+        bytes: ByteArray?,
+        hint: String
+    ): Pair<String?, Boolean> {
+        if (bytes == null || bytes.isEmpty()) return null to false
+        val writer = evidenceWriter ?: return null to false
+        return try {
+            val result = withContext(Dispatchers.IO) { writer(bytes, hint) }
+            val path = result.getOrNull()
+            if (path != null) {
+                path to false
+            } else {
+                Log.w(TAG, "Evidence image save failed", result.exceptionOrNull())
+                null to true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "Evidence image persistence error", t)
+            null to true
+        }
+    }
+
     fun saveConfirmedCaptureItems(
         editedItems: List<ParsedCaptureItem>,
         source: TxSource,
+        evidenceBytes: ByteArray? = null,
         onComplete: () -> Unit
     ) {
         val snap = currentSnapshot()
+        val effectiveBytes = evidenceBytes ?: (captureAiState.value as? CaptureAiState.ReadyToConfirm)?.evidenceBytes
         viewModelScope.launch {
             var anyAnt = false
             var anyFailure: String? = null
-            editedItems.forEach { item ->
+            var imageSaveFailed = false
+            editedItems.forEachIndexed { idx, item ->
                 if (item.isAntExpense && item.kind == TxKind.EXPENSE) anyAnt = true
                 val appliedRate = snap.resolveRateForCurrencyAndDate(item.monedaDetectada, item.dateIso, todayIso())
                 val calc = ExactCurrencyMath.calculateFromDetectedCurrency(
@@ -773,6 +820,8 @@ class MetaClaraViewModel(
                     "USDT" -> "USDT"
                     else -> "USD"
                 }
+                val (savedImagePath, failedImg) = persistEvidenceWithFallback(effectiveBytes, "cap_$idx")
+                if (failedImg) imageSaveFailed = true
                 val tx = TransactionItem(
                     userId = currentUserId,
                     title = item.title,
@@ -790,6 +839,7 @@ class MetaClaraViewModel(
                     antExpense = item.isAntExpense,
                     source = source.name,
                     merchantRef = item.merchantRef,
+                    evidenceImage = savedImagePath,
                     dateIso = item.dateIso,
                     hourOfDay = currentHour()
                 )
@@ -820,7 +870,11 @@ class MetaClaraViewModel(
                         soundPlayer.playExpense()
                     }
                 }
-                showToast("Movimiento(s) guardados", ToastKind.SUCCESS)
+                if (imageSaveFailed) {
+                    showToast("Movimiento guardado sin imagen (memoria llena)", ToastKind.WARNING)
+                } else {
+                    showToast("Movimiento(s) guardados", ToastKind.SUCCESS)
+                }
                 _captureAiState.value = CaptureAiState.Idle
                 onComplete()
             }
@@ -835,6 +889,7 @@ class MetaClaraViewModel(
         isAntExpense: Boolean,
         kind: TxKind,
         dateIso: String = todayIso(),
+        evidenceBytes: ByteArray? = null,
         onComplete: () -> Unit
     ) {
         val snap = currentSnapshot()
@@ -854,6 +909,7 @@ class MetaClaraViewModel(
             else -> "USD"
         }
         viewModelScope.launch {
+            val (savedImagePath, imageSaveFailed) = persistEvidenceWithFallback(evidenceBytes, "man")
             val tx = TransactionItem(
                 userId = currentUserId,
                 title = title,
@@ -870,6 +926,7 @@ class MetaClaraViewModel(
                 pocketName = "",
                 antExpense = isAntExpense,
                 source = TxSource.MANUAL.name,
+                evidenceImage = savedImagePath,
                 dateIso = effectiveDate,
                 hourOfDay = currentHour()
             )
@@ -880,14 +937,47 @@ class MetaClaraViewModel(
                     } else {
                         soundPlayer.playExpense()
                     }
-                    showToast(
-                        "Guardado · tasa ${ExactCurrencyMath.formatRateVe(safeRate)} Bs.",
-                        ToastKind.SUCCESS
-                    )
+                    if (imageSaveFailed) {
+                        showToast("Movimiento guardado sin imagen (memoria llena)", ToastKind.WARNING)
+                    } else {
+                        showToast(
+                            "Guardado · tasa ${ExactCurrencyMath.formatRateVe(safeRate)} Bs.",
+                            ToastKind.SUCCESS
+                        )
+                    }
+                    _captureAiState.value = CaptureAiState.Idle
                     onComplete()
                 }
                 .onFailure { err ->
                     showToast(err.localizedMessage ?: "Error al guardar", ToastKind.ERROR)
+                }
+        }
+    }
+
+    fun attachOrReplaceEvidence(
+        tx: TransactionItem,
+        evidenceBytes: ByteArray,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val (savedPath, imageSaveFailed) = persistEvidenceWithFallback(evidenceBytes, tx.id.ifBlank { "tx" })
+            if (imageSaveFailed || savedPath == null) {
+                showToast("Movimiento guardado sin imagen (memoria llena)", ToastKind.WARNING)
+                return@launch
+            }
+            val updated = tx.copy(evidenceImage = savedPath)
+            repository.editTransaction(currentUserId, tx, updated)
+                .onSuccess {
+                    if (!tx.evidenceImage.isNullOrBlank() && tx.evidenceImage != savedPath) {
+                        evidenceDeleter?.invoke(tx.evidenceImage)
+                    }
+                    soundPlayer.playScanSuccess()
+                    showToast("Comprobante actualizado", ToastKind.SUCCESS)
+                    onComplete()
+                }
+                .onFailure { err ->
+                    evidenceDeleter?.invoke(savedPath)
+                    showToast(err.localizedMessage ?: "No se pudo guardar el comprobante", ToastKind.ERROR)
                 }
         }
     }
@@ -934,6 +1024,7 @@ class MetaClaraViewModel(
             exchangeRateUsed = calc.tasaAplicada,
             category = newCategory,
             antExpense = if (newKind == TxKind.EXPENSE) isAntExpense else false,
+            evidenceImage = oldTx.evidenceImage,
             dateIso = effectiveDate
         )
         viewModelScope.launch {
@@ -951,7 +1042,10 @@ class MetaClaraViewModel(
     fun deleteTransaction(tx: TransactionItem) {
         viewModelScope.launch {
             repository.deleteTransaction(currentUserId, tx)
-                .onSuccess { showToast("Movimiento eliminado", ToastKind.WARNING) }
+                .onSuccess {
+                    evidenceDeleter?.invoke(tx.evidenceImage)
+                    showToast("Movimiento eliminado", ToastKind.WARNING)
+                }
                 .onFailure { showToast(it.localizedMessage ?: "No se pudo eliminar", ToastKind.ERROR) }
         }
     }

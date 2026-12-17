@@ -116,6 +116,7 @@ fun ResumenScreen(
     onAcceptMicroChallenge: (WeeklyAuditReport) -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
     onDeleteTransaction: (TransactionItem) -> Unit,
+    onSelectTransaction: (TransactionItem) -> Unit = {},
     onOpenHelp: () -> Unit,
     onOpenSupport: () -> Unit,
     onShowMessage: (String, ToastKind) -> Unit,
@@ -615,6 +616,7 @@ fun ResumenScreen(
                     TransactionRowCard(
                         tx = tx,
                         primaryCurrency = settings.primaryCurrency,
+                        onClick = { onSelectTransaction(tx) },
                         onEdit = if (tx.kindEnum == TxKind.TRANSFER) null else ({ onEditTransaction(tx) }),
                         onDelete = { onDeleteTransaction(tx) }
                     )

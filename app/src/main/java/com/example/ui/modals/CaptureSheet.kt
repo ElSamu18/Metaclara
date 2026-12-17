@@ -81,6 +81,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.rememberCoroutineScope
 import com.example.data.model.ParsedCaptureItem
 import com.example.data.model.TxKind
 import com.example.data.model.TxSource
@@ -98,7 +102,11 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.UsdtTeal
 import com.example.ui.viewmodel.CaptureAiState
+import com.example.util.EvidenceImageHelper
 import com.example.util.ExactCurrencyMath
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -136,18 +144,49 @@ fun CaptureSheet(
     initialKind: TxKind = TxKind.EXPENSE,
     resolveRateForDate: (String) -> Double,
     resolveRateForCurrencyAndDate: (String, String) -> Double = { _, dateIso -> resolveRateForDate(dateIso) },
-    onAnalyzeText: (String, TxKind) -> Unit,
-    onAnalyzeVoiceText: (String, TxKind) -> Unit,
-    onAnalyzeImage: (Bitmap, TxKind) -> Unit,
-    onConfirmAiItems: (List<ParsedCaptureItem>, TxSource) -> Unit,
-    onSaveManual: (String, Double, String, String, Boolean, TxKind, String) -> Unit,
+    onAnalyzeText: (String, TxKind, ByteArray?) -> Unit,
+    onAnalyzeVoiceText: (String, TxKind, ByteArray?) -> Unit,
+    onAnalyzeImage: (Bitmap, TxKind, ByteArray?) -> Unit,
+    onConfirmAiItems: (List<ParsedCaptureItem>, TxSource, ByteArray?) -> Unit,
+    onSaveManual: (String, Double, String, String, Boolean, TxKind, String, ByteArray?) -> Unit,
     onResetAiState: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val ext = LocalExtendedColors.current
+    val scope = rememberCoroutineScope()
     var selectedKind by rememberSaveable(initialKind) { mutableStateOf(initialKind) }
     var selectedTab by rememberSaveable { mutableStateOf(CaptureTab.TEXT) }
+    var pendingEvidenceBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingEvidencePreview by remember { mutableStateOf<Bitmap?>(null) }
+
+    fun clearEvidence() {
+        pendingEvidenceBytes = null
+        pendingEvidencePreview = null
+    }
+
+    fun attachFromUri(uri: Uri, onReady: ((Bitmap, ByteArray) -> Unit)? = null) {
+        scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                val compressed = EvidenceImageHelper.compressEvidenceImage(context, uri).getOrNull()
+                    ?: return@withContext null
+                val preview = android.graphics.BitmapFactory.decodeByteArray(
+                    compressed.bytes,
+                    0,
+                    compressed.bytes.size
+                ) ?: return@withContext null
+                compressed to preview
+            }
+            if (result != null) {
+                val (compressed, preview) = result
+                pendingEvidenceBytes = compressed.bytes
+                pendingEvidencePreview = preview
+                onReady?.invoke(preview, compressed.bytes)
+            } else {
+                showToast("No se pudo leer la imagen", ToastKind.ERROR)
+            }
+        }
+    }
 
     val activeAccent = if (selectedKind == TxKind.INCOME) EmeraldPrimary else CoralDanger
 
@@ -251,13 +290,23 @@ fun CaptureSheet(
             }
 
             if (captureState is CaptureAiState.ReadyToConfirm) {
+                val activeEvidenceBytes = pendingEvidenceBytes ?: captureState.evidenceBytes
+                val activePreview = pendingEvidencePreview ?: remember(activeEvidenceBytes) {
+                    activeEvidenceBytes?.let {
+                        android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)
+                    }
+                }
                 ConfirmExtractedItemsSection(
                     items = captureState.items,
                     secondaryCurrency = settings.secondaryCurrency,
+                    evidencePreview = activePreview,
+                    evidenceBytes = activeEvidenceBytes,
+                    onPickGalleryEvidence = { uri -> attachFromUri(uri) },
+                    onClearEvidence = { clearEvidence() },
                     resolveRateForCurrencyAndDate = resolveRateForCurrencyAndDate,
                     onCancel = onResetAiState,
                     onConfirmAll = { confirmedItems ->
-                        onConfirmAiItems(confirmedItems, captureState.source)
+                        onConfirmAiItems(confirmedItems, captureState.source, activeEvidenceBytes)
                     },
                     modifier = Modifier.weight(1f, fill = false)
                 )
@@ -269,7 +318,11 @@ fun CaptureSheet(
                         isLoading = captureState is CaptureAiState.Loading,
                         loadingLabel = (captureState as? CaptureAiState.Loading)?.label,
                         errorMessage = (captureState as? CaptureAiState.Error)?.message,
-                        onAnalyzeText = { text -> onAnalyzeText(text, selectedKind) },
+                        evidencePreview = pendingEvidencePreview,
+                        evidenceBytes = pendingEvidenceBytes,
+                        onPickGalleryEvidence = { uri -> attachFromUri(uri) },
+                        onClearEvidence = { clearEvidence() },
+                        onAnalyzeText = { text -> onAnalyzeText(text, selectedKind, pendingEvidenceBytes) },
                         modifier = Modifier.weight(1f, fill = false)
                     )
 
@@ -279,7 +332,11 @@ fun CaptureSheet(
                         isLoading = captureState is CaptureAiState.Loading,
                         loadingLabel = (captureState as? CaptureAiState.Loading)?.label,
                         errorMessage = (captureState as? CaptureAiState.Error)?.message,
-                        onAnalyzeVoiceText = { spoken -> onAnalyzeVoiceText(spoken, selectedKind) },
+                        evidencePreview = pendingEvidencePreview,
+                        evidenceBytes = pendingEvidenceBytes,
+                        onPickGalleryEvidence = { uri -> attachFromUri(uri) },
+                        onClearEvidence = { clearEvidence() },
+                        onAnalyzeVoiceText = { spoken -> onAnalyzeVoiceText(spoken, selectedKind, pendingEvidenceBytes) },
                         modifier = Modifier.weight(1f, fill = false)
                     )
 
@@ -290,7 +347,27 @@ fun CaptureSheet(
                         isLoading = captureState is CaptureAiState.Loading,
                         loadingLabel = (captureState as? CaptureAiState.Loading)?.label,
                         errorMessage = (captureState as? CaptureAiState.Error)?.message,
-                        onAnalyzeImage = { bmp -> onAnalyzeImage(bmp, selectedKind) },
+                        onAnalyzeImageWithUri = { uri ->
+                            attachFromUri(uri) { bmp, bytes ->
+                                onAnalyzeImage(bmp, selectedKind, bytes)
+                            }
+                        },
+                        onAnalyzeImage = { bmp ->
+                            scope.launch {
+                                val (bytes, preview) = withContext(Dispatchers.Default) {
+                                    val compressed = EvidenceImageHelper.compressEvidenceImage(bmp)
+                                    val decodedPreview = android.graphics.BitmapFactory.decodeByteArray(
+                                        compressed.bytes,
+                                        0,
+                                        compressed.bytes.size
+                                    ) ?: bmp
+                                    compressed.bytes to decodedPreview
+                                }
+                                pendingEvidenceBytes = bytes
+                                pendingEvidencePreview = preview
+                                onAnalyzeImage(bmp, selectedKind, bytes)
+                            }
+                        },
                         modifier = Modifier.weight(1f, fill = false)
                     )
 
@@ -298,12 +375,118 @@ fun CaptureSheet(
                         selectedKind = selectedKind,
                         accent = activeAccent,
                         settings = settings,
+                        evidencePreview = pendingEvidencePreview,
+                        evidenceBytes = pendingEvidenceBytes,
+                        onPickGalleryEvidence = { uri -> attachFromUri(uri) },
+                        onClearEvidence = { clearEvidence() },
                         resolveRateForCurrencyAndDate = resolveRateForCurrencyAndDate,
-                        onSaveManual = onSaveManual,
+                        onSaveManual = { title, amt, curr, cat, isAnt, kind, dateIso ->
+                            onSaveManual(title, amt, curr, cat, isAnt, kind, dateIso, pendingEvidenceBytes)
+                        },
                         modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EvidenceAttachmentBar(
+    preview: Bitmap?,
+    bytes: ByteArray?,
+    accent: Color,
+    onPickUri: (Uri) -> Unit,
+    onClear: () -> Unit,
+    testTagPrefix: String
+) {
+    val ext = LocalExtendedColors.current
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickUri(uri)
+        }
+    }
+
+    if (preview != null && bytes != null) {
+        val sizeKb = ((bytes.size + 1023) / 1024).coerceAtLeast(1)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ext.surfaceElevated,
+            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_evidence_preview")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Image(
+                    bitmap = preview.asImageBitmap(),
+                    contentDescription = "Imagen adjunta",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Imagen adjunta",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Comprobante JPEG · ${sizeKb} KB",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldPrimary
+                    )
+                }
+                IconButton(
+                    onClick = onClear,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("${testTagPrefix}_evidence_clear")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Quitar imagen adjunta",
+                        tint = ext.textSecondary
+                    )
+                }
+            }
+        }
+    } else {
+        OutlinedButton(
+            onClick = {
+                galleryLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, ext.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("${testTagPrefix}_attach_gallery_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PhotoLibrary,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Adjuntar captura o foto (Galería)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -315,6 +498,10 @@ private fun TextCaptureSection(
     isLoading: Boolean,
     loadingLabel: String?,
     errorMessage: String?,
+    evidencePreview: Bitmap?,
+    evidenceBytes: ByteArray?,
+    onPickGalleryEvidence: (Uri) -> Unit,
+    onClearEvidence: () -> Unit,
     onAnalyzeText: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -374,6 +561,15 @@ private fun TextCaptureSection(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+
+            EvidenceAttachmentBar(
+                preview = evidencePreview,
+                bytes = evidenceBytes,
+                accent = accent,
+                onPickUri = onPickGalleryEvidence,
+                onClear = onClearEvidence,
+                testTagPrefix = "text"
+            )
 
             if (errorMessage != null) {
                 Text(
@@ -437,6 +633,10 @@ private fun VoiceCaptureSection(
     isLoading: Boolean,
     loadingLabel: String?,
     errorMessage: String?,
+    evidencePreview: Bitmap?,
+    evidenceBytes: ByteArray?,
+    onPickGalleryEvidence: (Uri) -> Unit,
+    onClearEvidence: () -> Unit,
     onAnalyzeVoiceText: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -536,6 +736,15 @@ private fun VoiceCaptureSection(
             }
         }
 
+        EvidenceAttachmentBar(
+            preview = evidencePreview,
+            bytes = evidenceBytes,
+            accent = accent,
+            onPickUri = onPickGalleryEvidence,
+            onClear = onClearEvidence,
+            testTagPrefix = "voice"
+        )
+
         if (isLoading && loadingLabel != null) {
             Text(loadingLabel, style = MaterialTheme.typography.bodyMedium, color = accent)
         }
@@ -555,6 +764,7 @@ private fun OcrCaptureSection(
     isLoading: Boolean,
     loadingLabel: String?,
     errorMessage: String?,
+    onAnalyzeImageWithUri: (Uri) -> Unit,
     onAnalyzeImage: (Bitmap) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -568,14 +778,8 @@ private fun OcrCaptureSection(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val bmp = decodeBitmapFromUri(context, uri)
-            if (bmp != null) {
-                imageError = null
-                onAnalyzeImage(bmp)
-            } else {
-                imageError = "No se pudo leer la imagen seleccionada."
-                showToast("No se pudo leer la imagen", ToastKind.ERROR)
-            }
+            imageError = null
+            onAnalyzeImageWithUri(uri)
         }
     }
 
@@ -671,6 +875,10 @@ private fun OcrCaptureSection(
 private fun ConfirmExtractedItemsSection(
     items: List<ParsedCaptureItem>,
     secondaryCurrency: String,
+    evidencePreview: Bitmap?,
+    evidenceBytes: ByteArray?,
+    onPickGalleryEvidence: (Uri) -> Unit,
+    onClearEvidence: () -> Unit,
     resolveRateForCurrencyAndDate: (String, String) -> Double,
     onCancel: () -> Unit,
     onConfirmAll: (List<ParsedCaptureItem>) -> Unit,
@@ -994,6 +1202,15 @@ private fun ConfirmExtractedItemsSection(
             }
         }
 
+            EvidenceAttachmentBar(
+                preview = evidencePreview,
+                bytes = evidenceBytes,
+                accent = EmeraldPrimary,
+                onPickUri = onPickGalleryEvidence,
+                onClear = onClearEvidence,
+                testTagPrefix = "confirm"
+            )
+
             Spacer(modifier = Modifier.height(12.dp))
         }
 
@@ -1041,6 +1258,10 @@ private fun ManualCaptureSection(
     selectedKind: TxKind,
     accent: Color,
     settings: UserSettings,
+    evidencePreview: Bitmap?,
+    evidenceBytes: ByteArray?,
+    onPickGalleryEvidence: (Uri) -> Unit,
+    onClearEvidence: () -> Unit,
     resolveRateForCurrencyAndDate: (String, String) -> Double,
     onSaveManual: (String, Double, String, String, Boolean, TxKind, String) -> Unit,
     modifier: Modifier = Modifier
@@ -1216,6 +1437,15 @@ private fun ManualCaptureSection(
                 Switch(checked = isAnt, onCheckedChange = { isAnt = it })
             }
         }
+
+            EvidenceAttachmentBar(
+                preview = evidencePreview,
+                bytes = evidenceBytes,
+                accent = previewAccent,
+                onPickUri = onPickGalleryEvidence,
+                onClear = onClearEvidence,
+                testTagPrefix = "manual"
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
         }

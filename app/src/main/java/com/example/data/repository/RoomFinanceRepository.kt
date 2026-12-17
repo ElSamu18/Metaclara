@@ -465,6 +465,7 @@ class RoomFinanceRepository(
         if (isTransfer) {
             val stored = oldTx.copy(
                 title = newTx.title.trim().ifBlank { oldTx.title },
+                evidenceImage = newTx.evidenceImage,
                 updatedAtMillis = now
             )
             dao.insertTransaction(stored.toEntity())

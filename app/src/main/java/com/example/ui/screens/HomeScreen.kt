@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.Mic
@@ -89,6 +90,7 @@ fun HomeScreen(
     onOpenAllMovements: () -> Unit,
     onEditTransaction: (TransactionItem) -> Unit,
     onDeleteTransaction: (TransactionItem) -> Unit,
+    onSelectTransaction: (TransactionItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ext = LocalExtendedColors.current
@@ -450,6 +452,7 @@ fun HomeScreen(
                     TransactionRowCard(
                         tx = tx,
                         primaryCurrency = settings.primaryCurrency,
+                        onClick = { onSelectTransaction(tx) },
                         onEdit = if (tx.kindEnum == TxKind.TRANSFER) null else ({ onEditTransaction(tx) }),
                         onDelete = { onDeleteTransaction(tx) }
                     )
@@ -546,6 +549,7 @@ private fun CompactStripMetric(
 fun TransactionRowCard(
     tx: TransactionItem,
     primaryCurrency: String,
+    onClick: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
@@ -586,7 +590,11 @@ fun TransactionRowCard(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, ext.cardBorder),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .testTag("tx_row_card_${tx.id}")
     ) {
         Row(
             modifier = Modifier
@@ -655,13 +663,35 @@ fun TransactionRowCard(
                     }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "${tx.dateIso} · $timeLabel · ${tx.category}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "${tx.dateIso} · $timeLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.textSecondary,
+                        maxLines = 1
+                    )
+                    if (!tx.evidenceImage.isNullOrBlank()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Image,
+                            contentDescription = "Tiene comprobante",
+                            tint = EmeraldPrimary,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .testTag("tx_evidence_icon_${tx.id}")
+                        )
+                    }
+                    Text(
+                        text = "· ${tx.category}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(6.dp))
