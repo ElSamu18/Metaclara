@@ -7,11 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.LocalFinanceEngine
 import com.example.data.local.LocalProfileStore
 import com.example.data.model.Challenge
-import com.example.data.model.ChallengeKind
-import com.example.data.model.ChallengeStatus
 import com.example.data.model.DailyRate
 import com.example.data.model.Goal
-import com.example.data.model.NeedLevel
 import com.example.data.model.ParsedCaptureItem
 import com.example.data.model.Pocket
 import com.example.data.model.PocketKind
@@ -1225,34 +1222,6 @@ class MetaClaraViewModel(
                 _auditAiState.value = AuditAiState.Error(
                     e.localizedMessage ?: "No se pudo completar el diagnóstico."
                 )
-            }
-        }
-    }
-
-    fun acceptWeeklyMicroChallenge(report: WeeklyAuditReport) {
-        val settings = currentSnapshot().settings
-        viewModelScope.launch {
-            repository.addChallenge(
-                currentUserId,
-                Challenge(
-                    userId = currentUserId,
-                    kind = ChallengeKind.WEEKLY_MICRO.name,
-                    title = report.microChallengeTitle,
-                    amountPrimary = report.estimatedWeeklySavingsPrimary,
-                    originalCurrency = settings.primaryCurrency,
-                    needLevel = NeedLevel.MEDIUM.name,
-                    delayDays = 0L,
-                    weeklyBudgetPercent = 0.0,
-                    futureValuePrimary = report.estimatedWeeklySavingsPrimary * 52.0,
-                    aiVerdict = report.microChallengeDescription,
-                    status = ChallengeStatus.ACTIVE.name,
-                    unlockAtMillis = System.currentTimeMillis() + 7L * 24L * 3600L * 1000L
-                )
-            ).onSuccess {
-                soundPlayer.playIncome()
-                showToast("Micro-reto semanal activado", ToastKind.SUCCESS)
-            }.onFailure {
-                showToast(it.localizedMessage ?: "Error al guardar micro-reto", ToastKind.ERROR)
             }
         }
     }

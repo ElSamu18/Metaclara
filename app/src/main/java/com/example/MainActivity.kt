@@ -501,9 +501,6 @@ fun MetaClaraAppShell(
                                         onToggleSounds = { enabled -> viewModel.setSoundsEnabled(enabled) },
                                         onPlayTap = { viewModel.playTapSound() },
                                         onRunAudit = { viewModel.runWeeklyAudit() },
-                                        onAcceptMicroChallenge = { report ->
-                                            viewModel.acceptWeeklyMicroChallenge(report)
-                                        },
                                         onSelectTransaction = { detailTransactionId = it.id },
                                         onOpenHelp = {
                                             revisitPage = 0

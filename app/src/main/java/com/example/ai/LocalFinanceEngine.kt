@@ -178,10 +178,7 @@ class LocalFinanceEngine {
                         impactPrimary = 0.0
                     )
                 ),
-                categories = emptyList(),
-                microChallengeTitle = "Reto de inicio: 3 días sin gastos hormiga",
-                microChallengeDescription = "Anota cada café, snack o traslado durante 3 días para detectar tus primeros patrones.",
-                estimatedWeeklySavingsPrimary = ExactCurrencyMath.multiply(settings.dailyLimitPrimary, 0.2)
+                categories = emptyList()
             )
         }
 
@@ -238,27 +235,10 @@ class LocalFinanceEngine {
             )
         }.take(3)
 
-        val weeklySavingEst = if (antTotal > 0.0) {
-            ExactCurrencyMath.multiply(ExactCurrencyMath.divide(antTotal, 4.0), 0.5).coerceAtLeast(3.0)
-        } else {
-            ExactCurrencyMath.multiply(ExactCurrencyMath.divide(total, 4.0), 0.1).coerceAtLeast(5.0)
-        }
-
         val headline = if (antPercent >= 25.0) {
             "Tus gastos hormiga representan el $antPercent% de tus salidas."
         } else {
             "Tu categoría principal es ${topCat.category} (${topCat.percentage}% del total)."
-        }
-
-        val microTitle = if (topAntCat != null) {
-            "Semana sin impulsos en ${topAntCat.key}"
-        } else {
-            "Tope de ahorro en ${topCat.category}"
-        }
-        val microDesc = if (topAntCat != null) {
-            "Reduce a la mitad tus compras de ${topAntCat.key} esta semana y envía lo ahorrado directo a tu meta principal."
-        } else {
-            "Reserva un 10% extra antes de gastar en ${topCat.category} y mantén tu gasto diario debajo de ${round2(settings.dailyLimitPrimary)} ${settings.primaryCurrency}."
         }
 
         return WeeklyAuditReport(
@@ -267,10 +247,7 @@ class LocalFinanceEngine {
             antExpenseTotalPrimary = antTotal,
             antExpensePercent = antPercent,
             leaks = leaks,
-            categories = byCategory,
-            microChallengeTitle = microTitle,
-            microChallengeDescription = microDesc,
-            estimatedWeeklySavingsPrimary = weeklySavingEst
+            categories = byCategory
         )
     }
 

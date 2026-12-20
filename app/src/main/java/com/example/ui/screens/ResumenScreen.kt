@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.ReceiptLong
@@ -114,7 +113,6 @@ fun ResumenScreen(
     onToggleSounds: (Boolean) -> Unit = {},
     onPlayTap: () -> Unit = {},
     onRunAudit: () -> Unit,
-    onAcceptMicroChallenge: (WeeklyAuditReport) -> Unit,
     onSelectTransaction: (TransactionItem) -> Unit = {},
     onOpenHelp: () -> Unit,
     onOpenSupport: () -> Unit,
@@ -365,8 +363,7 @@ fun ResumenScreen(
                     item {
                         AuditReportSection(
                             report = report,
-                            primaryCurrency = settings.primaryCurrency,
-                            onAcceptMicroChallenge = { onAcceptMicroChallenge(report) }
+                            primaryCurrency = settings.primaryCurrency
                         )
                     }
                 }
@@ -860,8 +857,7 @@ fun ResumenScreen(
 @Composable
 private fun AuditReportSection(
     report: WeeklyAuditReport,
-    primaryCurrency: String,
-    onAcceptMicroChallenge: () -> Unit
+    primaryCurrency: String
 ) {
     val ext = LocalExtendedColors.current
     val chartColors = listOf(EmeraldPrimary, AmberAlert, SkyInfo, CoralDanger, VioletAccent)
@@ -970,58 +966,6 @@ private fun AuditReportSection(
                             color = CoralDanger
                         )
                     }
-                }
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = ext.emeraldSoft,
-            border = BorderStroke(1.5.dp, EmeraldPrimary.copy(alpha = 0.6f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.EmojiEvents,
-                        contentDescription = null,
-                        tint = EmeraldPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Micro-reto semanal",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = EmeraldPrimary
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = report.microChallengeTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = report.microChallengeDescription,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.textSecondary
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = onAcceptMicroChallenge,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldPrimary,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Aceptar reto (Ahorro est. ${formatCurrency(report.estimatedWeeklySavingsPrimary, primaryCurrency)})",
-                        fontWeight = FontWeight.Bold
-                    )
                 }
             }
         }

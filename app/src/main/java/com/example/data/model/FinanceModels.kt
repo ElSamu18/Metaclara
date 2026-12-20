@@ -275,8 +275,5 @@ data class WeeklyAuditReport(
     val antExpenseTotalPrimary: Double,
     val antExpensePercent: Double,
     val leaks: List<MoneyLeak>,
-    val categories: List<CategoryBreakdownItem>,
-    val microChallengeTitle: String,
-    val microChallengeDescription: String,
-    val estimatedWeeklySavingsPrimary: Double
+    val categories: List<CategoryBreakdownItem>
 )
